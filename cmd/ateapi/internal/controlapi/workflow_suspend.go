@@ -152,6 +152,9 @@ func (w *ActorWorkflow) loadActorForSuspend(ctx context.Context, actorRef resour
 	if err := checkActorPreconditions(actorRef, precondition, actor); err != nil {
 		return nil, nil, err
 	}
+	if err := refuseForkSuspendOrRevert(actor, "suspended"); err != nil {
+		return nil, nil, err
+	}
 	actorTemplate, err := resolveActorTemplate(ctx, w.store, actor)
 	if err != nil {
 		return nil, nil, err

@@ -129,6 +129,9 @@ func (w *ActorWorkflow) loadActorForRevert(ctx context.Context, actorRef resourc
 	if err := checkActorPreconditions(actorRef, precondition, actor); err != nil {
 		return nil, nil, err
 	}
+	if err := refuseForkSuspendOrRevert(actor, "reverted"); err != nil {
+		return nil, nil, err
+	}
 
 	actorTemplate, err := resolveActorTemplate(ctx, w.store, actor)
 	if errors.Is(err, errActorTemplateNotFound) {
