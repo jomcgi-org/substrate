@@ -601,6 +601,99 @@ func TestResumeFork(t *testing.T) {
 	})
 }
 
+func TestExitActorReportedByWorker(t *testing.T) {
+	start := func(t *testing.T) (*forkFixture, *ateapi.Actor) {
+		e := newForkEnv(t)
+		worker := e.addWorker("pod-1")
+		e.seedReady(worker, forkAtespace)
+		forked := e.newForkActor("forked")
+		running, _, err := e.workflow.ResumeActor(context.Background(), resources.ActorRefFromActor(forked), store.Precondition{})
+		if err != nil {
+			t.Fatalf("ResumeActor: %v", err)
+		}
+		return e, running
+	}
+	workerName := testWorkerUID("pod-1")
+
+	t.Run("a single-use actor is deleted on exit", func(t *testing.T) {
+		e, running := start(t)
+		ref := resources.ActorRefFromActor(running)
+		// The exit is on the record while the delete runs.
+		var exitCode int32 = -1
+		e.atelet.onTerminate = func(*ateletpb.TerminateRequest) {
+			exitCode = e.actor("forked").GetStatus().GetFork().GetExitCode()
+		}
+		if _, err := e.workflow.ExitActorReportedByWorker(context.Background(), ref, running.GetMetadata().GetUid(), workerName, 3); err != nil {
+			t.Fatalf("ExitActorReportedByWorker() = %v", err)
+		}
+		if exitCode != 3 {
+			t.Errorf("exit_code on record during the delete = %d, want 3", exitCode)
+		}
+		if _, err := e.st.GetActor(context.Background(), ref); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("GetActor() after the exit = %v, want not found", err)
+		}
+		if _, err := e.st.GetWorkerAssignment(context.Background(), workerName, running.GetMetadata().GetUid()); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("the worker still hosts the exited actor: %v", err)
+		}
+	})
+
+	refused := []struct {
+		name string
+		uid  string
+		wkr  string
+		want codes.Code
+	}{
+		{"a stale incarnation", "3b9f1e77-2c4d-4a80-91be-6d5c8f0a7e21", workerName, codes.NotFound},
+		{"another worker", "", "some-other-worker", codes.NotFound},
+	}
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			e, running := start(t)
+			uid := tt.uid
+			if uid == "" {
+				uid = running.GetMetadata().GetUid()
+			}
+			_, err := e.workflow.ExitActorReportedByWorker(context.Background(), resources.ActorRefFromActor(running), uid, tt.wkr, 0)
+			if got := apierror.Code(err); got != tt.want {
+				t.Fatalf("ExitActorReportedByWorker() = %v, code %v, want %v", err, got, tt.want)
+			}
+			if got := e.actor("forked").GetStatus().GetState(); got != ateapi.ActorState_ACTOR_STATE_RUNNING {
+				t.Errorf("a refused report left the actor %v", got)
+			}
+		})
+	}
+
+	t.Run("an exit that is not a forked actor's", func(t *testing.T) {
+		e := newForkEnv(t)
+		ctx := context.Background()
+		worker := e.addWorker("pod-1")
+		normal := storetest.MustCreateActor(t, ctx, e.st, &ateapi.Actor{
+			Metadata:      &ateapi.ResourceMetadata{Atespace: forkAtespace, Name: "normal"},
+			ActorTemplate: &ateapi.ObjectRef{Atespace: forkAtespace, Name: forkTemplate},
+			Status:        &ateapi.ActorStatus{State: ateapi.ActorState_ACTOR_STATE_RUNNING},
+		})
+		seedAssignment(t, e.st, worker.GetMetadata().GetName(), &ateapi.ActorAssignment{Actor: &ateapi.ObjectRef{Atespace: forkAtespace, Name: "normal"}, ActorUid: normal.GetMetadata().GetUid()})
+		mustUpdateActorStatus(t, ctx, e.st, normal, func(s *ateapi.ActorStatus) {
+			s.WorkerAssignment = &ateapi.WorkerAssignment{Worker: &ateapi.ObjectRef{Name: worker.GetMetadata().GetName()}}
+		})
+		_, err := e.workflow.ExitActorReportedByWorker(ctx, resources.ActorRefFromActor(normal), normal.GetMetadata().GetUid(), worker.GetMetadata().GetName(), 0)
+		if apierror.Code(err) != codes.FailedPrecondition {
+			t.Errorf("ExitActorReportedByWorker() of a plain actor = %v, want FailedPrecondition", err)
+		}
+	})
+
+	t.Run("a second report finds the actor gone", func(t *testing.T) {
+		e, running := start(t)
+		ref := resources.ActorRefFromActor(running)
+		if _, err := e.workflow.ExitActorReportedByWorker(context.Background(), ref, running.GetMetadata().GetUid(), workerName, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.workflow.ExitActorReportedByWorker(context.Background(), ref, running.GetMetadata().GetUid(), workerName, 0); apierror.Code(err) != codes.NotFound {
+			t.Errorf("a repeated ExitActorReportedByWorker() = %v, want NotFound", err)
+		}
+	})
+}
+
 func TestCrashActorReportedByWorker_UnlistsSeed(t *testing.T) {
 	e := newForkEnv(t)
 	worker := e.addWorker("pod-1")

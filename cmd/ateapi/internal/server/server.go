@@ -101,8 +101,11 @@ type Config struct {
 type Server struct {
 	GRPC *grpc.Server
 
+	gates                      *preview.Gates
 	controlSrv                 *controlapi.RPCService
 	templateReconciler         *controlapi.ActorTemplateReconciler
+	seedReconciler             *controlapi.SeedReconciler
+	forkReaper                 *controlapi.ForkReaper
 	workerAssignmentReconciler *controlapi.WorkerAssignmentReconciler
 }
 
@@ -212,8 +215,13 @@ func New(ctx, startupCtx context.Context, cfg Config) (*Server, error) {
 
 	return &Server{
 		GRPC:               mux,
+		gates:              cfg.PreviewGates,
 		controlSrv:         controlSrv,
 		templateReconciler: templateReconciler,
+		// Keep a seed sandbox per fork template on each eligible Worker, and
+		// delete the forked actors that did not delete themselves.
+		seedReconciler: controlapi.NewSeedReconciler(cfg.Store, controlSrv, cfg.PreviewGates, cfg.TemplateResyncInterval),
+		forkReaper:     controlapi.NewForkReaper(cfg.Store, controlSrv, cfg.PreviewGates, cfg.TemplateResyncInterval),
 		// Crash the Actors lost when a Worker's worker restarts.
 		workerAssignmentReconciler: controlapi.NewWorkerAssignmentReconciler(cfg.Store, workerCache, cfg.PreviewGates),
 	}, nil
@@ -222,6 +230,12 @@ func New(ctx, startupCtx context.Context, cfg Config) (*Server, error) {
 // StartReconcilers starts the reconcilers, which run until ctx ends.
 func (s *Server) StartReconcilers(ctx context.Context) {
 	s.templateReconciler.Start(ctx)
+	// Without the ForkSeed gate no template has fork_config, so there is
+	// nothing to run.
+	if s.gates.IsEnabled(preview.GateForkSeed) {
+		s.seedReconciler.Start(ctx)
+		s.forkReaper.Start(ctx)
+	}
 	s.workerAssignmentReconciler.Start(ctx)
 }
 
