@@ -31,6 +31,7 @@ import (
 	"go.ate.dev/substrate/internal/deviceplugin"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/internal/nodepath"
+	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/workercapacity"
 )
 
@@ -163,9 +164,18 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, p
 		"--dns-egress-policy="+dnsEgressPolicy,
 	)
 
-	// worker gets preview features when the controller has them. Sort the
-	// gates so the arg is stable and avoids needless rollouts.
-	args = append(args, "--preview="+strings.Join(slices.Sorted(slices.Values(previewGates)), ","))
+	// worker gets preview features when the controller has them. ForkSeed is
+	// the exception: only a worker of a KVM pool takes it, because a worker
+	// image built before the gate existed exits on an unknown gate name, and
+	// every other pool still runs one. A KVM pool is the one with /dev/kvm
+	// and --fork-platform=kvm, so the gate, the device and the flag always
+	// come together. Sort the gates so the arg is stable and avoids needless
+	// rollouts.
+	workerGates := slices.Sorted(slices.Values(previewGates))
+	if !wp.Spec.KVMPlatform() {
+		workerGates = slices.DeleteFunc(workerGates, func(gate string) bool { return gate == string(preview.GateForkSeed) })
+	}
+	args = append(args, "--preview="+strings.Join(workerGates, ","))
 	if wp.Spec.KVMPlatform() {
 		args = append(args, "--fork-platform="+string(atev1.SandboxPlatformKVM))
 	}
