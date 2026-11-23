@@ -68,6 +68,34 @@ type Constraints struct {
 	// Limits are the actor's declared resource limits, in the units a Worker
 	// reports its capacity in, so the two subtract.
 	Limits *ateapi.Resources
+
+	// RequiredWorker, when set, restricts placement to the Worker with this
+	// name. A seed sandbox lives in one worker process, so it is placed on the
+	// Worker it was created for.
+	RequiredWorker string
+
+	// RequiredSeed, when set, is the seed a forked actor starts from. It
+	// restricts placement to Workers with a ready seed for it, and books the
+	// actor with the runtime's fork overhead in place of its actor overhead.
+	RequiredSeed *SeedRequirement
+}
+
+// SeedRequirement names the seed a forked actor needs on its Worker.
+type SeedRequirement struct {
+	// Atespace is the atespace of the forked actor. A seed serves one atespace
+	// only, so a Worker holding a seed of another atespace does not match.
+	Atespace string
+	// TemplateUID is the UID of the ActorTemplate the seed is built from.
+	TemplateUID string
+}
+
+// overhead returns what the actor books on top of its limits under rt. A
+// forked actor pays the fork overhead in place of the actor overhead.
+func (c Constraints) overhead(rt *ateapi.WorkerSandboxRuntime) *ateapi.RuntimeOverhead {
+	if c.RequiredSeed != nil {
+		return rt.GetForkOverhead()
+	}
+	return rt.GetActorOverhead()
 }
 
 // effectiveMinFidelity returns MinFidelity, or SNAPSHOT_FIDELITY_MEMORY when
@@ -175,7 +203,7 @@ func (s *scheduler) Schedule(ctx context.Context, constraints Constraints) (Plac
 		if fidelity < minFidelity || fidelity < bestFidelity {
 			continue
 		}
-		booking, ok := bookingFor(constraints.Limits, rt.GetActorOverhead())
+		booking, ok := bookingFor(constraints.Limits, constraints.overhead(rt))
 		if !ok {
 			continue
 		}
@@ -242,7 +270,7 @@ func doesNotFit(workers []*ateapi.Worker, constraints Constraints) bool {
 		eligible = true
 		// The worker meets the constraints. If the actor fits its whole
 		// capacity, it may fit once the worker frees room or becomes ACTIVE.
-		if booking, ok := bookingFor(constraints.Limits, rt.GetActorOverhead()); ok && fitsEmpty(worker, booking) {
+		if booking, ok := bookingFor(constraints.Limits, constraints.overhead(rt)); ok && fitsEmpty(worker, booking) {
 			return false
 		}
 	}
@@ -336,6 +364,12 @@ func matchesStaticAnyState(worker *ateapi.Worker, constraints Constraints) bool 
 	if len(constraints.RequiredNodes) > 0 && !slices.Contains(constraints.RequiredNodes, worker.GetNodeName()) {
 		return false
 	}
+	if constraints.RequiredWorker != "" && worker.GetMetadata().GetName() != constraints.RequiredWorker {
+		return false
+	}
+	if constraints.RequiredSeed != nil && SeedFor(worker, constraints.RequiredSeed) == nil {
+		return false
+	}
 	if !constraints.RequiredCapabilities.WorkerMatches(worker.GetStatus(), workerClass) {
 		return false
 	}
@@ -371,12 +405,35 @@ func (s *scheduler) HasRoom(worker *ateapi.Worker, constraints Constraints) bool
 	return ok
 }
 
+// SeedFor returns the ready seed of worker that satisfies req, or nil. A seed
+// counts only while the worker process that holds it is the registered one,
+// since the seed lives in that process and is gone with it.
+func SeedFor(worker *ateapi.Worker, req *SeedRequirement) *ateapi.WorkerSeed {
+	status := worker.GetStatus()
+	for _, seed := range status.GetSeeds() {
+		if seed.GetTemplateUid() == req.TemplateUID &&
+			seed.GetSeedActor().GetAtespace() == req.Atespace &&
+			seed.GetWorkerEpoch() == status.GetRegisteredEpoch() {
+			return seed
+		}
+	}
+	return nil
+}
+
+// ForkCapable reports whether worker's runtime reports a fork overhead, which
+// only a worker that can hold seeds and fork from them does.
+func ForkCapable(worker *ateapi.Worker) bool {
+	classes := worker.GetStatus().GetSandboxClasses()
+	return Registered(worker) && len(classes) > 0 && classes[0].GetDefaultRuntime().GetForkOverhead() != nil
+}
+
 // Booking is what an actor takes from the worker's capacity: its limits plus
-// the overhead of the worker runtime it would run under there. It reports
+// the overhead of the worker runtime it would run under there. A forked actor
+// pays the runtime's fork overhead in place of its actor overhead. It reports
 // false when that doesn't fit in an int64, and the actor doesn't fit on the worker.
 func Booking(worker *ateapi.Worker, constraints Constraints) (*ateapi.Resources, bool) {
-	overhead := constraints.SnapshotRuntime.WorkerRuntimeFor(worker.GetStatus()).GetActorOverhead()
-	return bookingFor(constraints.Limits, overhead)
+	rt := constraints.SnapshotRuntime.WorkerRuntimeFor(worker.GetStatus())
+	return bookingFor(constraints.Limits, constraints.overhead(rt))
 }
 
 func bookingFor(limits *ateapi.Resources, overhead *ateapi.RuntimeOverhead) (*ateapi.Resources, bool) {
