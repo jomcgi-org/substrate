@@ -97,6 +97,11 @@ func ValidateReportActorCrashedRequest(ctx context.Context, gates *preview.Gates
 	return Validate_ReportActorCrashedRequest(ctx, op, nil, req, nil)
 }
 
+func ValidateReportActorExitedRequest(ctx context.Context, gates *preview.Gates, req *ateapi.ReportActorExitedRequest) field.ErrorList {
+	op := MakeCreateOp(ctx, gates)
+	return Validate_ReportActorExitedRequest(ctx, op, nil, req, nil)
+}
+
 func ValidateMarkWorkerAvailableRequest(ctx context.Context, gates *preview.Gates, req *ateapi.MarkWorkerAvailableRequest) field.ErrorList {
 	// Call the generated validation.
 	op := MakeCreateOp(ctx, gates)
