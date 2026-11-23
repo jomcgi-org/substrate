@@ -35,13 +35,16 @@ const (
 const memoryReservedBytes = 32<<20 + checkpointWriteSlots*checkpointWriteHeadroom
 
 // unbookedMemory is the worker's reported memory capacity less what its
-// actors booked.
+// actors and seeds booked.
 func (s *AteWorkerService) unbookedMemory(podLimit int64) int64 {
 	unbooked := podLimit - memoryReservedBytes
 	s.actorsMu.RLock()
 	defer s.actorsMu.RUnlock()
 	for _, h := range s.actors {
 		unbooked -= h.memoryBytes
+	}
+	if s.fork != nil {
+		unbooked -= s.fork.seedMemory()
 	}
 	return unbooked
 }
