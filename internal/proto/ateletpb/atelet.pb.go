@@ -686,6 +686,11 @@ type WorkerSandboxRuntime struct {
 	//
 	// +k8s:optional
 	ActorOverhead *RuntimeOverhead `protobuf:"bytes,2,opt,name=actor_overhead,json=actorOverhead,proto3" json:"actor_overhead,omitempty"`
+	// The resource overhead incurred by the worker for each forked actor under
+	// this runtime. Set only by a worker that can hold seeds and fork from them.
+	//
+	// +k8s:optional
+	ForkOverhead  *RuntimeOverhead `protobuf:"bytes,3,opt,name=fork_overhead,json=forkOverhead,proto3" json:"fork_overhead,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -730,6 +735,13 @@ func (x *WorkerSandboxRuntime) GetVersion() *VersionedSandboxCompat {
 func (x *WorkerSandboxRuntime) GetActorOverhead() *RuntimeOverhead {
 	if x != nil {
 		return x.ActorOverhead
+	}
+	return nil
+}
+
+func (x *WorkerSandboxRuntime) GetForkOverhead() *RuntimeOverhead {
+	if x != nil {
+		return x.ForkOverhead
 	}
 	return nil
 }
@@ -5385,10 +5397,11 @@ const file_internal_proto_ateletpb_atelet_proto_rawDesc = "" +
 	"\x13restorable_runtimes\x18\x03 \x03(\v2\x1c.atelet.WorkerSandboxRuntimeR\x12restorableRuntimes\x12O\n" +
 	"\x15declared_capabilities\x18\x04 \x01(\v2\x1a.atelet.WorkerCapabilitiesR\x14declaredCapabilities\"2\n" +
 	"\x12WorkerCapabilities\x12\x1c\n" +
-	"\tsupported\x18\x01 \x03(\tR\tsupported\"\x90\x01\n" +
+	"\tsupported\x18\x01 \x03(\tR\tsupported\"\xce\x01\n" +
 	"\x14WorkerSandboxRuntime\x128\n" +
 	"\aversion\x18\x01 \x01(\v2\x1e.atelet.VersionedSandboxCompatR\aversion\x12>\n" +
-	"\x0eactor_overhead\x18\x02 \x01(\v2\x17.atelet.RuntimeOverheadR\ractorOverhead\"e\n" +
+	"\x0eactor_overhead\x18\x02 \x01(\v2\x17.atelet.RuntimeOverheadR\ractorOverhead\x12<\n" +
+	"\rfork_overhead\x18\x03 \x01(\v2\x17.atelet.RuntimeOverheadR\fforkOverhead\"e\n" +
 	"\x0fRuntimeOverhead\x12!\n" +
 	"\fmemory_bytes\x18\x01 \x01(\x03R\vmemoryBytes\x12/\n" +
 	"\x14memory_bytes_per_gib\x18\x02 \x01(\x03R\x11memoryBytesPerGib\"t\n" +
@@ -5829,111 +5842,112 @@ var file_internal_proto_ateletpb_atelet_proto_depIdxs = []int32{
 	10, // 4: atelet.WorkerSandboxClass.declared_capabilities:type_name -> atelet.WorkerCapabilities
 	14, // 5: atelet.WorkerSandboxRuntime.version:type_name -> atelet.VersionedSandboxCompat
 	12, // 6: atelet.WorkerSandboxRuntime.actor_overhead:type_name -> atelet.RuntimeOverhead
-	14, // 7: atelet.ActorSandboxRuntime.version:type_name -> atelet.VersionedSandboxCompat
-	15, // 8: atelet.VersionedSandboxCompat.attributes:type_name -> atelet.AttributeEntry
-	18, // 9: atelet.ResourceRequirements.limits:type_name -> atelet.Resources
-	28, // 10: atelet.GetActorEgressPolicyResponse.egress_policy:type_name -> atelet.EgressPolicy
-	29, // 11: atelet.EgressPolicy.rules:type_name -> atelet.EgressRule
-	30, // 12: atelet.EgressRule.http:type_name -> atelet.EgressDestinations
-	30, // 13: atelet.EgressRule.https:type_name -> atelet.EgressDestinations
-	30, // 14: atelet.EgressRule.tls_passthrough:type_name -> atelet.EgressDestinations
-	31, // 15: atelet.EgressDestinations.ports:type_name -> atelet.EgressPorts
-	32, // 16: atelet.EgressPorts.all:type_name -> atelet.EgressAllPorts
-	45, // 17: atelet.SeedRequest.spec:type_name -> atelet.WorkloadSpec
-	17, // 18: atelet.SeedRequest.resources:type_name -> atelet.ResourceRequirements
-	13, // 19: atelet.SeedRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
-	45, // 20: atelet.ForkRequest.spec:type_name -> atelet.WorkloadSpec
-	17, // 21: atelet.ForkRequest.resources:type_name -> atelet.ResourceRequirements
-	59, // 22: atelet.ForkRequest.env:type_name -> atelet.EnvVar
-	13, // 23: atelet.ForkRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
-	45, // 24: atelet.TerminateRequest.spec:type_name -> atelet.WorkloadSpec
-	45, // 25: atelet.RunRequest.spec:type_name -> atelet.WorkloadSpec
-	44, // 26: atelet.RunRequest.egress_gateway:type_name -> atelet.EgressGateway
-	17, // 27: atelet.RunRequest.resources:type_name -> atelet.ResourceRequirements
-	13, // 28: atelet.RunRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
-	56, // 29: atelet.WorkloadSpec.containers:type_name -> atelet.Container
-	54, // 30: atelet.WorkloadSpec.volumes:type_name -> atelet.Volume
-	77, // 31: atelet.ExternalVolumeSource.volume_context:type_name -> atelet.ExternalVolumeSource.VolumeContextEntry
-	78, // 32: atelet.ExternalVolumeSource.publish_context:type_name -> atelet.ExternalVolumeSource.PublishContextEntry
-	0,  // 33: atelet.ActorMetadataItem.field:type_name -> atelet.ActorMetadataField
-	49, // 34: atelet.ActorMetadataDataSource.items:type_name -> atelet.ActorMetadataItem
-	50, // 35: atelet.SystemInfoDataSource.actor_metadata:type_name -> atelet.ActorMetadataDataSource
-	51, // 36: atelet.SystemInfoDataSource.trust_bundle:type_name -> atelet.TrustBundleDataSource
-	52, // 37: atelet.SystemInfoVolumeSource.data_sources:type_name -> atelet.SystemInfoDataSource
-	46, // 38: atelet.Volume.durable_dir:type_name -> atelet.DurableDirVolumeSource
-	47, // 39: atelet.Volume.external:type_name -> atelet.ExternalVolumeSource
-	53, // 40: atelet.Volume.system_info:type_name -> atelet.SystemInfoVolumeSource
-	48, // 41: atelet.Volume.image:type_name -> atelet.ImageVolumeSource
-	59, // 42: atelet.Container.env:type_name -> atelet.EnvVar
-	60, // 43: atelet.Container.wakeup_probe:type_name -> atelet.WakeupProbe
-	55, // 44: atelet.Container.volume_mounts:type_name -> atelet.VolumeMount
-	57, // 45: atelet.Container.security_context:type_name -> atelet.SecurityContext
-	17, // 46: atelet.Container.resources:type_name -> atelet.ResourceRequirements
-	58, // 47: atelet.SecurityContext.capabilities:type_name -> atelet.Capabilities
-	61, // 48: atelet.WakeupProbe.http_get:type_name -> atelet.HttpGetAction
-	2,  // 49: atelet.ObjectStorage.sharing:type_name -> atelet.SnapshotSharing
-	1,  // 50: atelet.Snapshot.fidelity:type_name -> atelet.SnapshotFidelity
-	63, // 51: atelet.Snapshot.object:type_name -> atelet.ObjectStorage
-	64, // 52: atelet.SnapshotReport.snapshot:type_name -> atelet.Snapshot
-	79, // 53: atelet.SnapshotReport.local_commit_time:type_name -> google.protobuf.Timestamp
-	79, // 54: atelet.SnapshotReport.durable_complete_time:type_name -> google.protobuf.Timestamp
-	66, // 55: atelet.SnapshotReport.capabilities:type_name -> atelet.SnapshotCapabilities
-	65, // 56: atelet.ActorSnapshotState.latest_local:type_name -> atelet.SnapshotReport
-	65, // 57: atelet.ActorSnapshotState.uploading:type_name -> atelet.SnapshotReport
-	65, // 58: atelet.ActorSnapshotState.latest_durable:type_name -> atelet.SnapshotReport
-	79, // 59: atelet.ActorSnapshotState.upload_due_time:type_name -> google.protobuf.Timestamp
-	3,  // 60: atelet.UploadConfig.mode:type_name -> atelet.UploadMode
-	45, // 61: atelet.CheckpointRequest.spec:type_name -> atelet.WorkloadSpec
-	64, // 62: atelet.CheckpointRequest.snapshot:type_name -> atelet.Snapshot
-	68, // 63: atelet.CheckpointRequest.upload_config:type_name -> atelet.UploadConfig
-	67, // 64: atelet.CheckpointResponse.state:type_name -> atelet.ActorSnapshotState
-	45, // 65: atelet.RestoreRequest.spec:type_name -> atelet.WorkloadSpec
-	64, // 66: atelet.RestoreRequest.snapshot:type_name -> atelet.Snapshot
-	44, // 67: atelet.RestoreRequest.egress_gateway:type_name -> atelet.EgressGateway
-	17, // 68: atelet.RestoreRequest.resources:type_name -> atelet.ResourceRequirements
-	13, // 69: atelet.RestoreRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
-	64, // 70: atelet.PromoteSnapshotRequest.snapshot:type_name -> atelet.Snapshot
-	67, // 71: atelet.PromoteSnapshotResponse.state:type_name -> atelet.ActorSnapshotState
-	67, // 72: atelet.DetachActorResponse.state:type_name -> atelet.ActorSnapshotState
-	33, // 73: atelet.WorkerSupport.MintActorCertificate:input_type -> atelet.MintActorCertificateRequest
-	4,  // 74: atelet.WorkerSupport.AcquireWorkerEpoch:input_type -> atelet.AcquireWorkerEpochRequest
-	6,  // 75: atelet.WorkerSupport.RegisterWorker:input_type -> atelet.RegisterWorkerRequest
-	7,  // 76: atelet.WorkerSupport.SetWorkerSandboxRuntimes:input_type -> atelet.SetWorkerSandboxRuntimesRequest
-	20, // 77: atelet.WorkerSupport.RequestActorSuspend:input_type -> atelet.RequestActorSuspendRequest
-	26, // 78: atelet.WorkerSupport.GetActorEgressPolicy:input_type -> atelet.GetActorEgressPolicyRequest
-	22, // 79: atelet.WorkerSupport.ReportActorCrashed:input_type -> atelet.ReportActorCrashedRequest
-	24, // 80: atelet.WorkerSupport.ReportActorExited:input_type -> atelet.ReportActorExitedRequest
-	43, // 81: atelet.Atelet.Run:input_type -> atelet.RunRequest
-	69, // 82: atelet.Atelet.Checkpoint:input_type -> atelet.CheckpointRequest
-	71, // 83: atelet.Atelet.Restore:input_type -> atelet.RestoreRequest
-	73, // 84: atelet.Atelet.PromoteSnapshot:input_type -> atelet.PromoteSnapshotRequest
-	75, // 85: atelet.Atelet.DetachActor:input_type -> atelet.DetachActorRequest
-	41, // 86: atelet.Atelet.Terminate:input_type -> atelet.TerminateRequest
-	35, // 87: atelet.Atelet.Seed:input_type -> atelet.SeedRequest
-	37, // 88: atelet.Atelet.Fork:input_type -> atelet.ForkRequest
-	39, // 89: atelet.Atelet.DropSeed:input_type -> atelet.DropSeedRequest
-	34, // 90: atelet.WorkerSupport.MintActorCertificate:output_type -> atelet.MintActorCertificateResponse
-	5,  // 91: atelet.WorkerSupport.AcquireWorkerEpoch:output_type -> atelet.AcquireWorkerEpochResponse
-	19, // 92: atelet.WorkerSupport.RegisterWorker:output_type -> atelet.RegisterWorkerResponse
-	8,  // 93: atelet.WorkerSupport.SetWorkerSandboxRuntimes:output_type -> atelet.SetWorkerSandboxRuntimesResponse
-	21, // 94: atelet.WorkerSupport.RequestActorSuspend:output_type -> atelet.RequestActorSuspendResponse
-	27, // 95: atelet.WorkerSupport.GetActorEgressPolicy:output_type -> atelet.GetActorEgressPolicyResponse
-	23, // 96: atelet.WorkerSupport.ReportActorCrashed:output_type -> atelet.ReportActorCrashedResponse
-	25, // 97: atelet.WorkerSupport.ReportActorExited:output_type -> atelet.ReportActorExitedResponse
-	62, // 98: atelet.Atelet.Run:output_type -> atelet.RunResponse
-	70, // 99: atelet.Atelet.Checkpoint:output_type -> atelet.CheckpointResponse
-	72, // 100: atelet.Atelet.Restore:output_type -> atelet.RestoreResponse
-	74, // 101: atelet.Atelet.PromoteSnapshot:output_type -> atelet.PromoteSnapshotResponse
-	76, // 102: atelet.Atelet.DetachActor:output_type -> atelet.DetachActorResponse
-	42, // 103: atelet.Atelet.Terminate:output_type -> atelet.TerminateResponse
-	36, // 104: atelet.Atelet.Seed:output_type -> atelet.SeedResponse
-	38, // 105: atelet.Atelet.Fork:output_type -> atelet.ForkResponse
-	40, // 106: atelet.Atelet.DropSeed:output_type -> atelet.DropSeedResponse
-	90, // [90:107] is the sub-list for method output_type
-	73, // [73:90] is the sub-list for method input_type
-	73, // [73:73] is the sub-list for extension type_name
-	73, // [73:73] is the sub-list for extension extendee
-	0,  // [0:73] is the sub-list for field type_name
+	12, // 7: atelet.WorkerSandboxRuntime.fork_overhead:type_name -> atelet.RuntimeOverhead
+	14, // 8: atelet.ActorSandboxRuntime.version:type_name -> atelet.VersionedSandboxCompat
+	15, // 9: atelet.VersionedSandboxCompat.attributes:type_name -> atelet.AttributeEntry
+	18, // 10: atelet.ResourceRequirements.limits:type_name -> atelet.Resources
+	28, // 11: atelet.GetActorEgressPolicyResponse.egress_policy:type_name -> atelet.EgressPolicy
+	29, // 12: atelet.EgressPolicy.rules:type_name -> atelet.EgressRule
+	30, // 13: atelet.EgressRule.http:type_name -> atelet.EgressDestinations
+	30, // 14: atelet.EgressRule.https:type_name -> atelet.EgressDestinations
+	30, // 15: atelet.EgressRule.tls_passthrough:type_name -> atelet.EgressDestinations
+	31, // 16: atelet.EgressDestinations.ports:type_name -> atelet.EgressPorts
+	32, // 17: atelet.EgressPorts.all:type_name -> atelet.EgressAllPorts
+	45, // 18: atelet.SeedRequest.spec:type_name -> atelet.WorkloadSpec
+	17, // 19: atelet.SeedRequest.resources:type_name -> atelet.ResourceRequirements
+	13, // 20: atelet.SeedRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
+	45, // 21: atelet.ForkRequest.spec:type_name -> atelet.WorkloadSpec
+	17, // 22: atelet.ForkRequest.resources:type_name -> atelet.ResourceRequirements
+	59, // 23: atelet.ForkRequest.env:type_name -> atelet.EnvVar
+	13, // 24: atelet.ForkRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
+	45, // 25: atelet.TerminateRequest.spec:type_name -> atelet.WorkloadSpec
+	45, // 26: atelet.RunRequest.spec:type_name -> atelet.WorkloadSpec
+	44, // 27: atelet.RunRequest.egress_gateway:type_name -> atelet.EgressGateway
+	17, // 28: atelet.RunRequest.resources:type_name -> atelet.ResourceRequirements
+	13, // 29: atelet.RunRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
+	56, // 30: atelet.WorkloadSpec.containers:type_name -> atelet.Container
+	54, // 31: atelet.WorkloadSpec.volumes:type_name -> atelet.Volume
+	77, // 32: atelet.ExternalVolumeSource.volume_context:type_name -> atelet.ExternalVolumeSource.VolumeContextEntry
+	78, // 33: atelet.ExternalVolumeSource.publish_context:type_name -> atelet.ExternalVolumeSource.PublishContextEntry
+	0,  // 34: atelet.ActorMetadataItem.field:type_name -> atelet.ActorMetadataField
+	49, // 35: atelet.ActorMetadataDataSource.items:type_name -> atelet.ActorMetadataItem
+	50, // 36: atelet.SystemInfoDataSource.actor_metadata:type_name -> atelet.ActorMetadataDataSource
+	51, // 37: atelet.SystemInfoDataSource.trust_bundle:type_name -> atelet.TrustBundleDataSource
+	52, // 38: atelet.SystemInfoVolumeSource.data_sources:type_name -> atelet.SystemInfoDataSource
+	46, // 39: atelet.Volume.durable_dir:type_name -> atelet.DurableDirVolumeSource
+	47, // 40: atelet.Volume.external:type_name -> atelet.ExternalVolumeSource
+	53, // 41: atelet.Volume.system_info:type_name -> atelet.SystemInfoVolumeSource
+	48, // 42: atelet.Volume.image:type_name -> atelet.ImageVolumeSource
+	59, // 43: atelet.Container.env:type_name -> atelet.EnvVar
+	60, // 44: atelet.Container.wakeup_probe:type_name -> atelet.WakeupProbe
+	55, // 45: atelet.Container.volume_mounts:type_name -> atelet.VolumeMount
+	57, // 46: atelet.Container.security_context:type_name -> atelet.SecurityContext
+	17, // 47: atelet.Container.resources:type_name -> atelet.ResourceRequirements
+	58, // 48: atelet.SecurityContext.capabilities:type_name -> atelet.Capabilities
+	61, // 49: atelet.WakeupProbe.http_get:type_name -> atelet.HttpGetAction
+	2,  // 50: atelet.ObjectStorage.sharing:type_name -> atelet.SnapshotSharing
+	1,  // 51: atelet.Snapshot.fidelity:type_name -> atelet.SnapshotFidelity
+	63, // 52: atelet.Snapshot.object:type_name -> atelet.ObjectStorage
+	64, // 53: atelet.SnapshotReport.snapshot:type_name -> atelet.Snapshot
+	79, // 54: atelet.SnapshotReport.local_commit_time:type_name -> google.protobuf.Timestamp
+	79, // 55: atelet.SnapshotReport.durable_complete_time:type_name -> google.protobuf.Timestamp
+	66, // 56: atelet.SnapshotReport.capabilities:type_name -> atelet.SnapshotCapabilities
+	65, // 57: atelet.ActorSnapshotState.latest_local:type_name -> atelet.SnapshotReport
+	65, // 58: atelet.ActorSnapshotState.uploading:type_name -> atelet.SnapshotReport
+	65, // 59: atelet.ActorSnapshotState.latest_durable:type_name -> atelet.SnapshotReport
+	79, // 60: atelet.ActorSnapshotState.upload_due_time:type_name -> google.protobuf.Timestamp
+	3,  // 61: atelet.UploadConfig.mode:type_name -> atelet.UploadMode
+	45, // 62: atelet.CheckpointRequest.spec:type_name -> atelet.WorkloadSpec
+	64, // 63: atelet.CheckpointRequest.snapshot:type_name -> atelet.Snapshot
+	68, // 64: atelet.CheckpointRequest.upload_config:type_name -> atelet.UploadConfig
+	67, // 65: atelet.CheckpointResponse.state:type_name -> atelet.ActorSnapshotState
+	45, // 66: atelet.RestoreRequest.spec:type_name -> atelet.WorkloadSpec
+	64, // 67: atelet.RestoreRequest.snapshot:type_name -> atelet.Snapshot
+	44, // 68: atelet.RestoreRequest.egress_gateway:type_name -> atelet.EgressGateway
+	17, // 69: atelet.RestoreRequest.resources:type_name -> atelet.ResourceRequirements
+	13, // 70: atelet.RestoreRequest.sandbox_runtime:type_name -> atelet.ActorSandboxRuntime
+	64, // 71: atelet.PromoteSnapshotRequest.snapshot:type_name -> atelet.Snapshot
+	67, // 72: atelet.PromoteSnapshotResponse.state:type_name -> atelet.ActorSnapshotState
+	67, // 73: atelet.DetachActorResponse.state:type_name -> atelet.ActorSnapshotState
+	33, // 74: atelet.WorkerSupport.MintActorCertificate:input_type -> atelet.MintActorCertificateRequest
+	4,  // 75: atelet.WorkerSupport.AcquireWorkerEpoch:input_type -> atelet.AcquireWorkerEpochRequest
+	6,  // 76: atelet.WorkerSupport.RegisterWorker:input_type -> atelet.RegisterWorkerRequest
+	7,  // 77: atelet.WorkerSupport.SetWorkerSandboxRuntimes:input_type -> atelet.SetWorkerSandboxRuntimesRequest
+	20, // 78: atelet.WorkerSupport.RequestActorSuspend:input_type -> atelet.RequestActorSuspendRequest
+	26, // 79: atelet.WorkerSupport.GetActorEgressPolicy:input_type -> atelet.GetActorEgressPolicyRequest
+	22, // 80: atelet.WorkerSupport.ReportActorCrashed:input_type -> atelet.ReportActorCrashedRequest
+	24, // 81: atelet.WorkerSupport.ReportActorExited:input_type -> atelet.ReportActorExitedRequest
+	43, // 82: atelet.Atelet.Run:input_type -> atelet.RunRequest
+	69, // 83: atelet.Atelet.Checkpoint:input_type -> atelet.CheckpointRequest
+	71, // 84: atelet.Atelet.Restore:input_type -> atelet.RestoreRequest
+	73, // 85: atelet.Atelet.PromoteSnapshot:input_type -> atelet.PromoteSnapshotRequest
+	75, // 86: atelet.Atelet.DetachActor:input_type -> atelet.DetachActorRequest
+	41, // 87: atelet.Atelet.Terminate:input_type -> atelet.TerminateRequest
+	35, // 88: atelet.Atelet.Seed:input_type -> atelet.SeedRequest
+	37, // 89: atelet.Atelet.Fork:input_type -> atelet.ForkRequest
+	39, // 90: atelet.Atelet.DropSeed:input_type -> atelet.DropSeedRequest
+	34, // 91: atelet.WorkerSupport.MintActorCertificate:output_type -> atelet.MintActorCertificateResponse
+	5,  // 92: atelet.WorkerSupport.AcquireWorkerEpoch:output_type -> atelet.AcquireWorkerEpochResponse
+	19, // 93: atelet.WorkerSupport.RegisterWorker:output_type -> atelet.RegisterWorkerResponse
+	8,  // 94: atelet.WorkerSupport.SetWorkerSandboxRuntimes:output_type -> atelet.SetWorkerSandboxRuntimesResponse
+	21, // 95: atelet.WorkerSupport.RequestActorSuspend:output_type -> atelet.RequestActorSuspendResponse
+	27, // 96: atelet.WorkerSupport.GetActorEgressPolicy:output_type -> atelet.GetActorEgressPolicyResponse
+	23, // 97: atelet.WorkerSupport.ReportActorCrashed:output_type -> atelet.ReportActorCrashedResponse
+	25, // 98: atelet.WorkerSupport.ReportActorExited:output_type -> atelet.ReportActorExitedResponse
+	62, // 99: atelet.Atelet.Run:output_type -> atelet.RunResponse
+	70, // 100: atelet.Atelet.Checkpoint:output_type -> atelet.CheckpointResponse
+	72, // 101: atelet.Atelet.Restore:output_type -> atelet.RestoreResponse
+	74, // 102: atelet.Atelet.PromoteSnapshot:output_type -> atelet.PromoteSnapshotResponse
+	76, // 103: atelet.Atelet.DetachActor:output_type -> atelet.DetachActorResponse
+	42, // 104: atelet.Atelet.Terminate:output_type -> atelet.TerminateResponse
+	36, // 105: atelet.Atelet.Seed:output_type -> atelet.SeedResponse
+	38, // 106: atelet.Atelet.Fork:output_type -> atelet.ForkResponse
+	40, // 107: atelet.Atelet.DropSeed:output_type -> atelet.DropSeedResponse
+	91, // [91:108] is the sub-list for method output_type
+	74, // [74:91] is the sub-list for method input_type
+	74, // [74:74] is the sub-list for extension type_name
+	74, // [74:74] is the sub-list for extension extendee
+	0,  // [0:74] is the sub-list for field type_name
 }
 
 func init() { file_internal_proto_ateletpb_atelet_proto_init() }
