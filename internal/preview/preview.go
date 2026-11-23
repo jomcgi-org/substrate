@@ -75,6 +75,11 @@ const (
 	// GateExternalVolumes controls whether external volumes are supported.
 	GateExternalVolumes Gate = "ExternalVolumes"
 
+	// GateForkSeed controls whether an ActorTemplate may set fork_config. Its
+	// actors start by forking a per-worker seed sandbox instead of booting.
+	// gVisor workers on the KVM platform only.
+	GateForkSeed Gate = "ForkSeed"
+
 	// GateGoldenEgressPolicy controls configuring a golden actor's egress policy on its template.
 	GateGoldenEgressPolicy Gate = "GoldenEgressPolicy"
 
@@ -121,6 +126,11 @@ var realGates = map[Gate]GateInfo{
 			{Title: "CSI Volumes", Path: "../guides/csi-volumes.md"},
 			{Title: "Deploying CSI Drivers", Path: "../guides/csi-deployment.md"},
 		},
+	},
+	GateForkSeed: {
+		IntroducedIn: "v1.1",
+		ClientOptIn:  true,
+		Description:  "Lets an `ActorTemplate` set `fork_config`, so its actors start by forking a seed sandbox that each worker holds instead of booting. Needs gVisor workers on the KVM platform.",
 	},
 	GateGoldenEgressPolicy: {
 		IntroducedIn: "v1.0",

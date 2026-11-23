@@ -60,6 +60,13 @@ Integrates Agent Substrate with Container Storage Interface (CSI) drivers to dyn
 - Version: introduced in v1.0 (off by default).
 - Docs: [CSI Volumes](../guides/csi-volumes.md), [Deploying CSI Drivers](../guides/csi-deployment.md)
 
+### `ForkSeed`
+
+Lets an `ActorTemplate` set `fork_config`, so its actors start by forking a seed sandbox that each worker holds instead of booting. Needs gVisor workers on the KVM platform.
+
+- Enable: `--preview=ForkSeed` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
+- Version: introduced in v1.1 (off by default).
+
 ### `GoldenEgressPolicy`
 
 Lets an `ActorTemplate` define outbound network rules (`golden_egress_policy`) for the temporary golden actor while building its golden snapshot, without granting that network access to actors at runtime.
