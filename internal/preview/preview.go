@@ -131,6 +131,9 @@ var realGates = map[Gate]GateInfo{
 		IntroducedIn: "v1.1",
 		ClientOptIn:  true,
 		Description:  "Lets an `ActorTemplate` set `fork_config`, so its actors start by forking a seed sandbox that each worker holds instead of booting. Needs gVisor workers on the KVM platform.",
+		Docs: []DocLink{
+			{Title: "Seeds and forked actors", Path: "../dev/fork-seed.md"},
+		},
 	},
 	GateGoldenEgressPolicy: {
 		IntroducedIn: "v1.0",

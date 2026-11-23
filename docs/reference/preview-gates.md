@@ -66,6 +66,7 @@ Lets an `ActorTemplate` set `fork_config`, so its actors start by forking a seed
 
 - Enable: `--preview=ForkSeed` on the server and client opt-in (`kubectl ate --preview` or `Ate-Preview-Allowed: true`).
 - Version: introduced in v1.1 (off by default).
+- Docs: [Seeds and forked actors](../dev/fork-seed.md)
 
 ### `GoldenEgressPolicy`
 
