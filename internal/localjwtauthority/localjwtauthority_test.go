@@ -365,6 +365,46 @@ func TestGenerateAuthority(t *testing.T) {
 	}
 }
 
+func TestGenerateAuthorityWithRSABits(t *testing.T) {
+	for _, tc := range []struct{ bits, want int }{{0, DefaultRSAKeyBits}, {3072, 3072}, {4096, 4096}} {
+		authority, err := GenerateAuthorityWithRSABits("RS256", "", tc.bits)
+		if err != nil {
+			t.Fatalf("%d bits: %v", tc.bits, err)
+		}
+		key := authority.SigningKey.(*rsa.PrivateKey)
+		if key.N.BitLen() != tc.want {
+			t.Errorf("%d bits: got a %d-bit key, want %d", tc.bits, key.N.BitLen(), tc.want)
+		}
+		pool := &ConcretePool{Authorities: []*Authority{authority}, ActiveForSigning: authority.ID}
+		if _, err := pool.SignJWT(&actoridjwt.Claims{Kind: actoridjwt.KindActor, Subject: "actor/a/b", Audiences: []string{"aud"}}); err != nil {
+			t.Errorf("%d bits: SignJWT: %v", tc.bits, err)
+		}
+		if _, err := pool.VerificationKeys(); err != nil {
+			t.Errorf("%d bits: VerificationKeys: %v", tc.bits, err)
+		}
+	}
+	for _, bits := range []int{2048, 3000, 1024} {
+		if _, err := GenerateAuthorityWithRSABits("RS256", "", bits); err == nil {
+			t.Errorf("GenerateAuthorityWithRSABits(RS256, %d) returned nil error", bits)
+		}
+	}
+	// ES256 ignores the RSA size.
+	if _, err := GenerateAuthorityWithRSABits("ES256", "", 3072); err != nil {
+		t.Errorf("GenerateAuthorityWithRSABits(ES256, 3072): %v", err)
+	}
+	wire, _, err := GeneratePoolWithRSABits("RS256", "k", 3072)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Unmarshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Authorities[0].SigningKey.(*rsa.PrivateKey).N.BitLen(); got != 3072 {
+		t.Errorf("GeneratePoolWithRSABits: got a %d-bit key, want 3072", got)
+	}
+}
+
 func TestGenerateAuthorityExplicitID(t *testing.T) {
 	authority, err := GenerateAuthority("RS256", "my-key")
 	if err != nil {

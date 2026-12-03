@@ -109,6 +109,8 @@ var (
 
 	workerPprofBlockRate = pflag.Int("worker-pprof-block-rate", 0,
 		"Blocking profile rate in nanoseconds (ATE_PPROF_BLOCK_RATE) set on worker pods when --worker-pprof is enabled. Defaults to ATE_WORKER_PPROF_BLOCK_RATE.")
+
+	workerCertificateKeyType = pflag.String("worker-certificate-key-type", controllers.DefaultWorkerCertificateKeyType, "Key type of each worker pod's atunnel identity certificate (a PodCertificateProjection keyType: RSA3072, RSA4096, ECDSAP256, ECDSAP384, ECDSAP521 or ED25519). The podidentity signer's CA must be able to sign it.")
 )
 
 func init() {
@@ -186,6 +188,10 @@ func main() {
 	}
 	if err := egresspolicy.ValidateDNSEgressPolicy(*dnsEgressPolicy); err != nil {
 		setupLog.Error(err, "invalid flag", "flag", "--dns-egress-policy", "value", *dnsEgressPolicy)
+		os.Exit(1)
+	}
+	if err := controllers.ValidateWorkerCertificateKeyType(*workerCertificateKeyType); err != nil {
+		setupLog.Error(err, "invalid flag", "flag", "--worker-certificate-key-type", "value", *workerCertificateKeyType)
 		os.Exit(1)
 	}
 
@@ -281,13 +287,14 @@ func main() {
 			MutexFraction: *workerPprofMutexFraction,
 			BlockRate:     *workerPprofBlockRate,
 		},
-		SystemNamespace:      systemNamespace,
-		AteletServiceAccount: *ateletServiceAccount,
-		RouterServiceAccount: *routerServiceAccount,
-		DNSEgressPolicy:      *dnsEgressPolicy,
-		PreviewGates:         previewGates.Enabled(),
-		Recorder:             mgr.GetEventRecorder("workerpool-controller"),
-		APIReader:            mgr.GetAPIReader(),
+		SystemNamespace:          systemNamespace,
+		AteletServiceAccount:     *ateletServiceAccount,
+		RouterServiceAccount:     *routerServiceAccount,
+		DNSEgressPolicy:          *dnsEgressPolicy,
+		PreviewGates:             previewGates.Enabled(),
+		WorkerCertificateKeyType: *workerCertificateKeyType,
+		Recorder:                 mgr.GetEventRecorder("workerpool-controller"),
+		APIReader:                mgr.GetAPIReader(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "WorkerPool")
 		os.Exit(1)

@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/rsa"
 	"io"
 	"maps"
 	"slices"
@@ -47,11 +48,47 @@ func TestMakeCAPoolDefaultKeyTypeIsECDSA(t *testing.T) {
 	}
 }
 
+func TestParseCAKeyType(t *testing.T) {
+	for in, want := range map[string]localca.KeyType{
+		"ECDSAP256": localca.KeyTypeECDSAP256,
+		"ECDSAP384": localca.KeyTypeECDSAP384,
+		"ED25519":   localca.KeyTypeED25519,
+	} {
+		got, err := parseCAKeyType(in)
+		if err != nil {
+			t.Errorf("parseCAKeyType(%q): %v", in, err)
+		} else if got != want {
+			t.Errorf("parseCAKeyType(%q) = %v, want %v", in, got, want)
+		}
+	}
+	if _, err := parseCAKeyType("P384"); err == nil {
+		t.Error("parseCAKeyType(P384) returned nil error")
+	}
+}
+
+func TestNewJWTPoolSecretRSABits(t *testing.T) {
+	secret, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "RS256", "1", 3072)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := localjwtauthority.Unmarshal(secret.Data["pool"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, ok := pool.Authorities[0].SigningKey.(*rsa.PrivateKey)
+	if !ok || key.N.BitLen() != 3072 {
+		t.Errorf("signing key = %T, want a 3072-bit RSA key", pool.Authorities[0].SigningKey)
+	}
+	if _, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "RS256", "1", 2048); err == nil {
+		t.Error("newJWTPoolSecret(RS256, 2048 bits) returned nil error")
+	}
+}
+
 func TestNewJWTPoolSecretWithFlagDefaults(t *testing.T) {
 	alg := makeJwtPoolCmd.Flags().Lookup("alg").DefValue
 	keyID := makeJwtPoolCmd.Flags().Lookup("key-id").DefValue
 
-	secret, gotKeyID, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", alg, keyID)
+	secret, gotKeyID, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", alg, keyID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +119,7 @@ func TestNewJWTPoolSecretWithFlagDefaults(t *testing.T) {
 }
 
 func TestNewJWTPoolSecretExplicitKey(t *testing.T) {
-	secret, keyID, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "RS256", "1")
+	secret, keyID, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "RS256", "1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +133,7 @@ func TestNewJWTPoolSecretExplicitKey(t *testing.T) {
 }
 
 func TestNewJWTPoolSecretRejectsUnsupportedAlgorithm(t *testing.T) {
-	if _, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "HS256", ""); err == nil {
+	if _, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "HS256", "", 0); err == nil {
 		t.Error("newJWTPoolSecret(HS256) returned nil error")
 	}
 }
@@ -121,7 +158,7 @@ func poolState(t *testing.T, kc *fake.Clientset) ([]string, string) {
 
 func newPoolClientset(t *testing.T) *fake.Clientset {
 	t.Helper()
-	secret, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "ES256", "old")
+	secret, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "ES256", "old", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +204,7 @@ func TestUpdateJWTPoolRetriesConflict(t *testing.T) {
 		}
 		conflicted = true
 		// Another writer added a key between our read and write.
-		secret, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "ES256", "old")
+		secret, _, err := newJWTPoolSecret("ate-system", "actor-id-jwt-pool", "ES256", "old", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
