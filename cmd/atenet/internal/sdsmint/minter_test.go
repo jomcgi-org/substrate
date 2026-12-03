@@ -16,6 +16,10 @@ package sdsmint
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,8 +32,13 @@ import (
 
 func testMinter(t *testing.T, opts minterOptions) *minter {
 	t.Helper()
+	return testMinterWithCA(t, localca.KeyTypeECDSAP256, opts)
+}
 
-	ca, err := localca.GenerateCA("mitm", localca.KeyTypeECDSAP256, time.Hour)
+func testMinterWithCA(t *testing.T, keyType localca.KeyType, opts minterOptions) *minter {
+	t.Helper()
+
+	ca, err := localca.GenerateCA("mitm", keyType, time.Hour)
 	if err != nil {
 		t.Fatalf("generating test CA: %v", err)
 	}
@@ -71,6 +80,41 @@ func TestMinterMintsPerCall(t *testing.T) {
 	}
 	if other.Serial == first.Serial {
 		t.Error("different hosts were served the same certificate")
+	}
+}
+
+// TestMinterLeafKeyIsP384 pins the leaf key curve. The leaf is P-384 under a
+// P-256 CA and under a P-384 CA, so a pool rotation never changes the leaf key.
+func TestMinterLeafKeyIsP384(t *testing.T) {
+	for _, keyType := range []localca.KeyType{localca.KeyTypeECDSAP256, localca.KeyTypeECDSAP384} {
+		m := testMinterWithCA(t, keyType, minterOptions{TTL: time.Minute})
+		minted, err := m.certificate(context.Background(), "a.example")
+		if err != nil {
+			t.Fatalf("certificate: %v", err)
+		}
+		block, _ := pem.Decode(minted.PrivateKeyPEM)
+		if block == nil {
+			t.Fatal("no PEM block in the leaf private key")
+		}
+		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			t.Fatalf("parsing the leaf private key: %v", err)
+		}
+		ecKey, ok := key.(*ecdsa.PrivateKey)
+		if !ok || ecKey.Curve != elliptic.P384() {
+			t.Fatalf("leaf key is %T, want an ECDSA P-384 key", key)
+		}
+		leafBlock, _ := pem.Decode(minted.CertChainPEM)
+		if leafBlock == nil {
+			t.Fatal("no PEM block in the leaf chain")
+		}
+		leaf, err := x509.ParseCertificate(leafBlock.Bytes)
+		if err != nil {
+			t.Fatalf("parsing the leaf: %v", err)
+		}
+		if !ecKey.PublicKey.Equal(leaf.PublicKey) {
+			t.Error("the leaf certificate does not carry the leaf key")
+		}
 	}
 }
 

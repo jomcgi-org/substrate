@@ -160,6 +160,10 @@ func TestRequestCertificate(t *testing.T) {
 			if !ok || !key.PublicKey.Equal(cert.Leaf.PublicKey) {
 				t.Errorf("the private key does not match the leaf certificate")
 			}
+			// The leaf key is P-384 even though the test CA is P-256.
+			if ok && key.Curve != elliptic.P384() {
+				t.Errorf("leaf key curve = %s, want P-384", key.Curve.Params().Name)
+			}
 
 			// The request is deleted once the certificate is in hand.
 			var remaining int
