@@ -17,6 +17,7 @@ package egress
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -54,6 +55,13 @@ func TestBrokerCertificateSourceMintsAndReusesKey(t *testing.T) {
 	second := receiveWithin(t, broker.publicKeys, "second certificate public key")
 	if string(first) != string(second) {
 		t.Fatal("renewal replaced the actor private key")
+	}
+	pub, err := x509.ParsePKIXPublicKey(first)
+	if err != nil {
+		t.Fatalf("parsing the actor public key: %v", err)
+	}
+	if key, ok := pub.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P384() {
+		t.Fatalf("actor key is %T, want an ECDSA P-384 key", pub)
 	}
 	cert, err := source.GetClientCertificate(nil)
 	if err != nil {
