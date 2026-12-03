@@ -320,6 +320,9 @@ type KeyType int
 const (
 	KeyTypeED25519 KeyType = iota
 	KeyTypeECDSAP256
+	// KeyTypeECDSAP384 is ECDSA on NIST P-384. Certificates it signs use
+	// ECDSA with SHA-384.
+	KeyTypeECDSAP384
 )
 
 // GenerateCA creates a self-signed CA with its own freshly generated key.
@@ -334,8 +337,12 @@ func GenerateCA(id string, keyType KeyType, validity time.Duration) (*CA, error)
 		}
 		rootPrivKey = privKey
 		rootPubKey = pubKey
-	case KeyTypeECDSAP256:
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	case KeyTypeECDSAP256, KeyTypeECDSAP384:
+		curve := elliptic.P256()
+		if keyType == KeyTypeECDSAP384 {
+			curve = elliptic.P384()
+		}
+		key, err := ecdsa.GenerateKey(curve, rand.Reader)
 		if err != nil {
 			return nil, fmt.Errorf("while generating root key: %w", err)
 		}

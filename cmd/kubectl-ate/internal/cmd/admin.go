@@ -40,6 +40,7 @@ var (
 	makeCaPoolValidityFlag  time.Duration
 	jwtAlgFlag              string
 	jwtKeyIDFlag            string
+	jwtRSABitsFlag          int
 )
 
 var adminCmd = &cobra.Command{
@@ -121,7 +122,7 @@ var makeJwtPoolCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 
-		secret, keyID, err := newJWTPoolSecret(poolSecretNamespaceFlag, poolSecretNameFlag, jwtAlgFlag, jwtKeyIDFlag)
+		secret, keyID, err := newJWTPoolSecret(poolSecretNamespaceFlag, poolSecretNameFlag, jwtAlgFlag, jwtKeyIDFlag, jwtRSABitsFlag)
 		if err != nil {
 			return wrapUsageError(err)
 		}
@@ -169,7 +170,7 @@ makes it the signing key. Activate it only once relying parties have refetched
 the key set.`,
 	Args: noArgs("use --name to specify the secret name", "name"),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		authority, err := localjwtauthority.GenerateAuthority(jwtAlgFlag, jwtKeyIDFlag)
+		authority, err := localjwtauthority.GenerateAuthorityWithRSABits(jwtAlgFlag, jwtKeyIDFlag, jwtRSABitsFlag)
 		if err != nil {
 			return wrapUsageError(fmt.Errorf("while generating JWT authority: %w", err))
 		}
@@ -304,6 +305,8 @@ func parseCAKeyType(keyType string) (localca.KeyType, error) {
 	switch keyType {
 	case "ECDSAP256":
 		return localca.KeyTypeECDSAP256, nil
+	case "ECDSAP384":
+		return localca.KeyTypeECDSAP384, nil
 	case "ED25519":
 		return localca.KeyTypeED25519, nil
 	default:
@@ -325,9 +328,9 @@ func newKubeClient(errOut io.Writer) (kubernetes.Interface, error) {
 }
 
 // newJWTPoolSecret builds a Secret holding a pool with one active authority,
-// and returns the authority's key ID.
-func newJWTPoolSecret(namespace, name, algorithm, keyID string) (*corev1.Secret, string, error) {
-	poolBytes, id, err := localjwtauthority.GeneratePool(algorithm, keyID)
+// and returns the authority's key ID. rsaBits sizes an RS256 key.
+func newJWTPoolSecret(namespace, name, algorithm, keyID string, rsaBits int) (*corev1.Secret, string, error) {
+	poolBytes, id, err := localjwtauthority.GeneratePoolWithRSABits(algorithm, keyID, rsaBits)
 	if err != nil {
 		return nil, "", fmt.Errorf("while generating JWT authority pool: %w", err)
 	}
@@ -349,11 +352,12 @@ func init() {
 	makeCaPoolCmd.Flags().StringVar(&makeCaPoolIDFlag, "ca-id", "", "ID of the initial CA in the pool")
 	makeCaPoolCmd.Flags().StringVar(&poolSecretNamespaceFlag, "secret-namespace", "default", "namespace of the pool secret")
 	makeCaPoolCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")
-	makeCaPoolCmd.Flags().StringVar(&makeCaPoolKeyTypeFlag, "key-type", "ECDSAP256", "CA key type: ECDSAP256 or ED25519. ECDSAP256 is more broadly accepted by external relying parties")
+	makeCaPoolCmd.Flags().StringVar(&makeCaPoolKeyTypeFlag, "key-type", "ECDSAP256", "CA key type: ECDSAP256, ECDSAP384 or ED25519. The ECDSA types are more broadly accepted by external relying parties")
 	makeCaPoolCmd.Flags().DurationVar(&makeCaPoolValidityFlag, "validity", 365*24*time.Hour, "how long the CA certificate is valid for")
 	adminCmd.AddCommand(makeCaPoolCmd)
 
-	makeJwtPoolCmd.Flags().StringVar(&jwtAlgFlag, "alg", "ES256", "signing algorithm of the initial key: ES256 or RS256 (4096-bit RSA)")
+	makeJwtPoolCmd.Flags().StringVar(&jwtAlgFlag, "alg", "ES256", "signing algorithm of the initial key: ES256 or RS256")
+	makeJwtPoolCmd.Flags().IntVar(&jwtRSABitsFlag, "rsa-bits", localjwtauthority.DefaultRSAKeyBits, "RSA key size for RS256: a multiple of 1024, at least 3072")
 	makeJwtPoolCmd.Flags().StringVar(&jwtKeyIDFlag, "key-id", "", "ID of the initial JWT signing key in the pool (defaults to the base64url SHA-256 of the key's PKIX encoding)")
 	makeJwtPoolCmd.Flags().StringVar(&poolSecretNamespaceFlag, "secret-namespace", "default", "namespace of the pool secret")
 	makeJwtPoolCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")
@@ -363,7 +367,8 @@ func init() {
 	listJwtKeysCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")
 	adminCmd.AddCommand(listJwtKeysCmd)
 
-	addJwtKeyCmd.Flags().StringVar(&jwtAlgFlag, "alg", "ES256", "signing algorithm of the new key: ES256 or RS256 (4096-bit RSA)")
+	addJwtKeyCmd.Flags().StringVar(&jwtAlgFlag, "alg", "ES256", "signing algorithm of the new key: ES256 or RS256")
+	addJwtKeyCmd.Flags().IntVar(&jwtRSABitsFlag, "rsa-bits", localjwtauthority.DefaultRSAKeyBits, "RSA key size for RS256: a multiple of 1024, at least 3072")
 	addJwtKeyCmd.Flags().StringVar(&jwtKeyIDFlag, "key-id", "", "ID of the new key (defaults to the base64url SHA-256 of the key's PKIX encoding)")
 	addJwtKeyCmd.Flags().StringVar(&poolSecretNamespaceFlag, "secret-namespace", "default", "namespace of the pool secret")
 	addJwtKeyCmd.Flags().StringVar(&poolSecretNameFlag, "name", "", "name of the pool secret")

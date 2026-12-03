@@ -152,3 +152,14 @@ func TestManagerOptionsScopeSecretCache(t *testing.T) {
 		t.Errorf("Secret field selector = %q, want %q", got, "metadata.name="+ref.Name)
 	}
 }
+
+func TestWorkerCertificateKeyTypeFlagDefault(t *testing.T) {
+	t.Parallel()
+	f := pflag.Lookup("worker-certificate-key-type")
+	if f == nil {
+		t.Fatal("no --worker-certificate-key-type flag registered")
+	}
+	if f.DefValue != "ECDSAP256" {
+		t.Errorf("--worker-certificate-key-type default = %q, want ECDSAP256", f.DefValue)
+	}
+}

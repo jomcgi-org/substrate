@@ -15,6 +15,7 @@
 package controllers
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -108,7 +109,29 @@ const (
 // Deployment managed by a WorkerPool. Only fields owned by this controller
 // are declared here. otel is propagated to the worker container (see
 // workerContainerEnv).
-func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, systemNamespace, ateletServiceAccount, routerServiceAccount, dnsEgressPolicy string) *appsv1ac.DeploymentApplyConfiguration {
+// DefaultWorkerCertificateKeyType is the key type of the worker pod's atunnel
+// identity certificate when the controller sets none.
+const DefaultWorkerCertificateKeyType = "ECDSAP256"
+
+// workerCertificateKeyTypes are the PodCertificateProjection key types.
+var workerCertificateKeyTypes = []string{"RSA3072", "RSA4096", "ECDSAP256", "ECDSAP384", "ECDSAP521", "ED25519"}
+
+// ValidateWorkerCertificateKeyType checks a --worker-certificate-key-type
+// value. Empty selects DefaultWorkerCertificateKeyType.
+func ValidateWorkerCertificateKeyType(keyType string) error {
+	if keyType == "" || slices.Contains(workerCertificateKeyTypes, keyType) {
+		return nil
+	}
+	return fmt.Errorf("unsupported worker certificate key type %q, want one of %v", keyType, workerCertificateKeyTypes)
+}
+
+// buildDeploymentApplyConfig builds a WorkerPool's worker Deployment.
+// workerKeyType is the PodCertificateProjection key type of the atunnel
+// identity certificate; empty means DefaultWorkerCertificateKeyType.
+func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, systemNamespace, ateletServiceAccount, routerServiceAccount, dnsEgressPolicy, workerKeyType string) *appsv1ac.DeploymentApplyConfiguration {
+	if workerKeyType == "" {
+		workerKeyType = DefaultWorkerCertificateKeyType
+	}
 	labels := map[string]string{}
 	annotations := map[string]string{}
 	if wp.Spec.Template != nil {
@@ -241,7 +264,7 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, s
 						corev1ac.VolumeProjection().
 							WithPodCertificate(corev1ac.PodCertificateProjection().
 								WithSignerName("podidentity.podcert.ate.dev/identity").
-								WithKeyType("ECDSAP256").
+								WithKeyType(workerKeyType).
 								WithCredentialBundlePath("credential-bundle.pem")),
 						corev1ac.VolumeProjection().
 							WithClusterTrustBundle(corev1ac.ClusterTrustBundleProjection().

@@ -17,7 +17,10 @@ package localca
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"os"
@@ -75,6 +78,88 @@ func TestGenerateED25519CA(t *testing.T) {
 	roots.AddCert(cert)
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots}); err != nil {
 		t.Errorf("self-signed verification failed: %v", err)
+	}
+}
+
+func TestGenerateECDSAP384CA(t *testing.T) {
+	ca, err := GenerateCA("p384", KeyTypeECDSAP384, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, ok := ca.SigningKey.(*ecdsa.PrivateKey)
+	if !ok || key.Curve != elliptic.P384() {
+		t.Fatalf("SigningKey = %T, want a P-384 ECDSA key", ca.SigningKey)
+	}
+	if got := ca.RootCertificate.SignatureAlgorithm; got != x509.ECDSAWithSHA384 {
+		t.Errorf("root SignatureAlgorithm = %v, want ECDSAWithSHA384", got)
+	}
+
+	// The key survives the pool's serialized form.
+	wire, err := Marshal(&ConcretePool{CAs: []*CA{ca}, ActiveForSigning: ca.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := Unmarshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded, ok := pool.CAs[0].SigningKey.(*ecdsa.PrivateKey); !ok || loaded.Curve != elliptic.P384() || !loaded.Equal(key) {
+		t.Errorf("unmarshaled SigningKey = %T, want the P-384 key", pool.CAs[0].SigningKey)
+	}
+}
+
+// Each CA key type signs leaves of each key type a pod certificate can ask
+// for, so a pool can move to P-384 on either side alone.
+func TestCreateCertificateAcrossKeyTypes(t *testing.T) {
+	leafKeys := map[string]func() (crypto.PublicKey, error){
+		"ECDSAP256": func() (crypto.PublicKey, error) {
+			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			return k.Public(), err
+		},
+		"ECDSAP384": func() (crypto.PublicKey, error) {
+			k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+			return k.Public(), err
+		},
+		"ED25519": func() (crypto.PublicKey, error) {
+			pub, _, err := ed25519.GenerateKey(rand.Reader)
+			return pub, err
+		},
+	}
+	for caName, caType := range map[string]KeyType{"ECDSAP256": KeyTypeECDSAP256, "ECDSAP384": KeyTypeECDSAP384, "ED25519": KeyTypeED25519} {
+		ca, err := GenerateCA(caName, caType, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool := &ConcretePool{CAs: []*CA{ca}, ActiveForSigning: ca.ID}
+		roots := x509.NewCertPool()
+		roots.AddCert(ca.RootCertificate)
+		for leafName, gen := range leafKeys {
+			pub, err := gen()
+			if err != nil {
+				t.Fatal(err)
+			}
+			chain, err := pool.CreateCertificate(&x509.Certificate{
+				NotBefore:   time.Now().Add(-time.Minute),
+				NotAfter:    time.Now().Add(time.Hour),
+				DNSNames:    []string{"leaf.example"},
+				KeyUsage:    x509.KeyUsageDigitalSignature,
+				ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			}, pub)
+			if err != nil {
+				t.Errorf("CA %s, leaf %s: CreateCertificate: %v", caName, leafName, err)
+				continue
+			}
+			leaf, err := x509.ParseCertificate(chain[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "leaf.example"}); err != nil {
+				t.Errorf("CA %s, leaf %s: Verify: %v", caName, leafName, err)
+			}
+			if caType == KeyTypeECDSAP384 && leaf.SignatureAlgorithm != x509.ECDSAWithSHA384 {
+				t.Errorf("CA %s, leaf %s: SignatureAlgorithm = %v, want ECDSAWithSHA384", caName, leafName, leaf.SignatureAlgorithm)
+			}
+		}
 	}
 }
 

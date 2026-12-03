@@ -346,7 +346,8 @@ Logs are streamable only while the actor is bound to a worker (i.e., `ACTOR_STAT
 Commands for bootstrapping the Substrate control plane.
 
 ```bash
-# Generate a new Actor ID CA pool and push it directly to a Kubernetes Secret
+# Generate a new Actor ID CA pool and push it directly to a Kubernetes Secret.
+# --key-type is ECDSAP256 (the default), ECDSAP384 or ED25519.
 kubectl ate admin make-ca-pool \
   --name actor-id-ca-pool \
   --secret-namespace ate-system \
@@ -354,7 +355,7 @@ kubectl ate admin make-ca-pool \
 
 # Generate a new JWT authority pool and push it to a Kubernetes Secret. The
 # key is ES256 (--alg RS256, a 4096-bit RSA key, for relying parties that don't
-# support ES256) and its ID defaults to the base64url SHA-256 of the public
+# support ES256; --rsa-bits sets another size of at least 3072) and its ID defaults to the base64url SHA-256 of the public
 # key's PKIX encoding (--key-id to override). The Secret holds the pool under
 # "pool".
 kubectl ate admin make-jwt-pool \

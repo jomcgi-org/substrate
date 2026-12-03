@@ -389,18 +389,36 @@ func Unmarshal(wireBytes []byte) (*ConcretePool, error) {
 	return pool, nil
 }
 
-// rsaKeyBits is the size of the RSA keys GenerateAuthority makes. RS256 does
-// not fix one, and smaller keys are too weak.
-const rsaKeyBits = 4096
+// DefaultRSAKeyBits is the size of the RSA keys GenerateAuthority makes. RS256
+// does not fix one.
+const DefaultRSAKeyBits = 4096
+
+// MinRSAKeyBits is the smallest RSA key GenerateAuthorityWithRSABits makes.
+// Smaller keys are too weak.
+const MinRSAKeyBits = 3072
 
 // GenerateAuthority generates a JWT signing key for algorithm, which must be
 // RS256 or ES256. An empty id defaults to the Thumbprint of the public key.
+// RS256 keys are DefaultRSAKeyBits long.
 func GenerateAuthority(algorithm, id string) (*Authority, error) {
+	return GenerateAuthorityWithRSABits(algorithm, id, DefaultRSAKeyBits)
+}
+
+// GenerateAuthorityWithRSABits is GenerateAuthority with the RSA key size set
+// by rsaBits. rsaBits applies only to RS256; zero means DefaultRSAKeyBits. An
+// RS256 size must be a multiple of 1024 of at least MinRSAKeyBits.
+func GenerateAuthorityWithRSABits(algorithm, id string, rsaBits int) (*Authority, error) {
+	if rsaBits == 0 {
+		rsaBits = DefaultRSAKeyBits
+	}
 	var key crypto.Signer
 	var err error
 	switch algorithm {
 	case "RS256":
-		key, err = rsa.GenerateKey(rand.Reader, rsaKeyBits)
+		if rsaBits < MinRSAKeyBits || rsaBits%1024 != 0 {
+			return nil, fmt.Errorf("unsupported RSA key size %d, want a multiple of 1024 of at least %d", rsaBits, MinRSAKeyBits)
+		}
+		key, err = rsa.GenerateKey(rand.Reader, rsaBits)
 	case "ES256":
 		key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	default:
@@ -426,7 +444,13 @@ func GenerateAuthority(algorithm, id string) (*Authority, error) {
 // returns the serialized pool and the authority's ID. algorithm and id are as
 // for GenerateAuthority.
 func GeneratePool(algorithm, id string) ([]byte, string, error) {
-	authority, err := GenerateAuthority(algorithm, id)
+	return GeneratePoolWithRSABits(algorithm, id, DefaultRSAKeyBits)
+}
+
+// GeneratePoolWithRSABits is GeneratePool with the RSA key size of
+// GenerateAuthorityWithRSABits.
+func GeneratePoolWithRSABits(algorithm, id string, rsaBits int) ([]byte, string, error) {
+	authority, err := GenerateAuthorityWithRSABits(algorithm, id, rsaBits)
 	if err != nil {
 		return nil, "", err
 	}

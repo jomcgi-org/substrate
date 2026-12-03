@@ -98,6 +98,8 @@ var (
 	workerSyncConcurrency = pflag.Int("worker-sync-concurrency", 2, "Number of concurrent worker goroutines reconciling worker pods into the Worker registry. Defaults to 2.")
 
 	dnsEgressPolicy = pflag.String("dns-egress-policy", "", "DNS egress policy enforcement mode propagated to worker pods (must be "+egresspolicy.DNSEgressPolicyEnforceInAtunnel+").")
+
+	workerCertificateKeyType = pflag.String("worker-certificate-key-type", controllers.DefaultWorkerCertificateKeyType, "Key type of each worker pod's atunnel identity certificate (a PodCertificateProjection keyType: RSA3072, RSA4096, ECDSAP256, ECDSAP384, ECDSAP521 or ED25519). The podidentity signer's CA must be able to sign it.")
 )
 
 func init() {
@@ -171,6 +173,10 @@ func main() {
 	}
 	if err := egresspolicy.ValidateDNSEgressPolicy(*dnsEgressPolicy); err != nil {
 		setupLog.Error(err, "invalid flag", "flag", "--dns-egress-policy", "value", *dnsEgressPolicy)
+		os.Exit(1)
+	}
+	if err := controllers.ValidateWorkerCertificateKeyType(*workerCertificateKeyType); err != nil {
+		setupLog.Error(err, "invalid flag", "flag", "--worker-certificate-key-type", "value", *workerCertificateKeyType)
 		os.Exit(1)
 	}
 
@@ -266,6 +272,7 @@ func main() {
 		AteletServiceAccount:     *ateletServiceAccount,
 		RouterServiceAccount:     *routerServiceAccount,
 		DNSEgressPolicy:          *dnsEgressPolicy,
+		WorkerCertificateKeyType: *workerCertificateKeyType,
 		Recorder:                 mgr.GetEventRecorder("workerpool-controller"),
 		APIReader:                mgr.GetAPIReader(),
 	}).SetupWithManager(mgr); err != nil {

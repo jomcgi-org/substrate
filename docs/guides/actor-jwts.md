@@ -199,7 +199,9 @@ Rotate with the `kubectl ate admin` commands, against the pool Secret
    signed has expired.
 
 `list-jwt-keys` shows each key's ID and algorithm and marks the one that
-signs. `add-jwt-key` takes `--alg` and `--key-id` like `make-jwt-pool`.
+signs. `add-jwt-key` takes `--alg`, `--rsa-bits` and `--key-id` like
+`make-jwt-pool`. `--rsa-bits` sets the RS256 key size: a multiple of 1024 of
+at least 3072, 4096 by default.
 
 [actor-jwt-key-rotation.md](actor-jwt-key-rotation.md) gives the timings for
 each step and what to do about a compromised key.
