@@ -30,6 +30,7 @@ import (
 	"go.ate.dev/substrate/cmd/atelet/internal/atomicfile"
 	"go.ate.dev/substrate/cmd/atelet/internal/trustbundle"
 	"go.ate.dev/substrate/internal/apierror"
+	"go.ate.dev/substrate/internal/ateworker/actornet"
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
@@ -153,6 +154,24 @@ func collectSeedTrustBundleFiles(spec *ateletpb.WorkloadSpec, bundles *trustbund
 	return overlay, nil
 }
 
+// addSeedEtcOverlay populates /etc/resolv.conf and /etc/hosts in the seed's
+// read-only EROFS image so forked children with FORK_EGRESS_GATEWAY resolve
+// hostnames through atunnel's per-actor DNS relay on ActorVethGateway.
+// Children without an egress gateway have no egress rules, so the relay
+// answers NXDOMAIN and preserves fail-closed isolation.
+func addSeedEtcOverlay(overlay map[string][]byte) map[string][]byte {
+	if overlay == nil {
+		overlay = map[string][]byte{}
+	}
+	if _, exists := overlay["etc/resolv.conf"]; !exists {
+		overlay["etc/resolv.conf"] = []byte("nameserver " + actornet.ActorVethGateway + "\n")
+	}
+	if _, exists := overlay["etc/hosts"]; !exists {
+		overlay["etc/hosts"] = actornet.SandboxHosts("sandbox", actornet.ActorVethIP)
+	}
+	return overlay
+}
+
 // requireForkSeedGate refuses fork work while the gate is off, so an atelet
 // that was started without it does nothing for a control plane that has it.
 func requireForkSeedGate() error {
@@ -252,6 +271,7 @@ func (s *Atelet) Seed(ctx context.Context, req *ateletpb.SeedRequest) (resp *ate
 	if err != nil {
 		return nil, err
 	}
+	overlayFiles = addSeedEtcOverlay(overlayFiles)
 	rootfsPath, rootfsSHA, err := s.ensureSeedRootfs(ctx, actorUID, img, overlayFiles)
 	if err != nil {
 		return nil, err
