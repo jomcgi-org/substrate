@@ -821,3 +821,24 @@ func TestForkRPCsValidateAndNeedRegistration(t *testing.T) {
 		t.Errorf("DropSeed() of an empty request = %v, want InvalidArgument", err)
 	}
 }
+
+func TestForkContainerMountsAllowOnlySystemInfo(t *testing.T) {
+	if err := checkForkContainerMounts(&ateworkerpb.Container{
+		Name: "main",
+		SystemInfoVolumeMounts: []*ateworkerpb.VolumeMount{{
+			Name:      "egress-trust",
+			MountPath: "/run/ate/egress-trust-bundle",
+		}},
+	}); err != nil {
+		t.Errorf("checkForkContainerMounts(system_info) = %v, want nil", err)
+	}
+	for name, ctr := range map[string]*ateworkerpb.Container{
+		"durable_dir": {Name: "main", DurableDirVolumeMounts: []*ateworkerpb.VolumeMount{{Name: "d", MountPath: "/data"}}},
+		"external":    {Name: "main", ExternalVolumeMounts: []*ateworkerpb.VolumeMount{{Name: "e", MountPath: "/ext"}}},
+		"image":       {Name: "main", ImageVolumeMounts: []*ateworkerpb.VolumeMount{{Name: "i", MountPath: "/img"}}},
+	} {
+		if err := checkForkContainerMounts(ctr); apierror.Code(err) != codes.InvalidArgument {
+			t.Errorf("checkForkContainerMounts(%s) = %v, want InvalidArgument", name, err)
+		}
+	}
+}

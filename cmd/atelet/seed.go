@@ -21,17 +21,21 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
+	"strings"
 
 	"go.ate.dev/substrate/cmd/atelet/internal/actordirs"
 	"go.ate.dev/substrate/cmd/atelet/internal/apivalidation"
 	"go.ate.dev/substrate/cmd/atelet/internal/ateletpath"
 	"go.ate.dev/substrate/cmd/atelet/internal/atomicfile"
+	"go.ate.dev/substrate/cmd/atelet/internal/trustbundle"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
 	"go.ate.dev/substrate/internal/proto/ateworkerpb"
 	"go.ate.dev/substrate/internal/resources"
+	"go.ate.dev/substrate/internal/volumepath"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -75,16 +79,78 @@ func readSeedRecord(actorUID string) (*seedRecord, error) {
 }
 
 // checkForkSpec holds the workload of a seed or a forked actor to what the
-// seed supports: one container and no volumes. The control plane validates the
-// template the same way, so this is the check at atelet's own edge.
+// seed supports: one container and only read-only system_info trust_bundle
+// volumes (projected into the seed's read-only EROFS root filesystem). The
+// control plane validates the template the same way, so this is the check at
+// atelet's own edge.
 func checkForkSpec(spec *ateletpb.WorkloadSpec) error {
 	if len(spec.GetContainers()) != 1 {
 		return apierror.InvalidArgument("spec: a seed has exactly one container, got %d", len(spec.GetContainers()))
 	}
-	if len(spec.GetVolumes()) != 0 || len(spec.GetContainers()[0].GetVolumeMounts()) != 0 {
-		return apierror.InvalidArgument("spec: a seed has no volumes")
+	allowed := make(map[string]bool, len(spec.GetVolumes()))
+	for _, vol := range spec.GetVolumes() {
+		si := vol.GetSystemInfo()
+		if si == nil {
+			return apierror.InvalidArgument("spec: a seed allows only system_info trust_bundle volumes (volume %q)", vol.GetName())
+		}
+		for _, ds := range si.GetDataSources() {
+			if ds.GetTrustBundle() == nil {
+				return apierror.InvalidArgument("spec: a seed allows only trust_bundle system_info data sources (volume %q)", vol.GetName())
+			}
+		}
+		allowed[vol.GetName()] = true
+	}
+	for _, vm := range spec.GetContainers()[0].GetVolumeMounts() {
+		if !allowed[vm.GetName()] {
+			return apierror.InvalidArgument("spec: container mounts disallowed or unknown volume %q", vm.GetName())
+		}
 	}
 	return nil
+}
+
+// collectSeedTrustBundleFiles resolves the read-only trust_bundle system_info
+// files mounted by the seed's container, keyed by clean relative rootfs path.
+// These files are overlaid into the seed's read-only EROFS image so both the
+// seed and every forked child see them without a gofer.
+func collectSeedTrustBundleFiles(spec *ateletpb.WorkloadSpec, bundles *trustbundle.Source) (map[string][]byte, error) {
+	sysInfoByName := make(map[string]*ateletpb.SystemInfoVolumeSource, len(spec.GetVolumes()))
+	for _, vol := range spec.GetVolumes() {
+		if si := vol.GetSystemInfo(); si != nil {
+			sysInfoByName[vol.GetName()] = si
+		}
+	}
+	var overlay map[string][]byte
+	for _, vm := range spec.GetContainers()[0].GetVolumeMounts() {
+		si := sysInfoByName[vm.GetName()]
+		if si == nil {
+			continue
+		}
+		for _, ds := range si.GetDataSources() {
+			tb := ds.GetTrustBundle()
+			if tb == nil {
+				continue
+			}
+			if err := volumepath.ValidateProjected(tb.GetPath()); err != nil {
+				return nil, apierror.InvalidArgument("spec: invalid trust_bundle path %q: %v", tb.GetPath(), err)
+			}
+			if bundles == nil {
+				return nil, apierror.FailedPrecondition("atelet has no trust bundle source to project %q", tb.GetPath())
+			}
+			pemBundle, err := bundles.Combined(tb.GetNames())
+			if err != nil {
+				return nil, fmt.Errorf("resolving trust bundle for volume %q path %q: %w", vm.GetName(), tb.GetPath(), err)
+			}
+			relPath := strings.TrimPrefix(path.Join(vm.GetMountPath(), tb.GetPath()), "/")
+			if overlay == nil {
+				overlay = map[string][]byte{}
+			}
+			if _, dup := overlay[relPath]; dup {
+				return nil, apierror.InvalidArgument("spec: duplicate projected trust bundle target path %q", "/"+relPath)
+			}
+			overlay[relPath] = pemBundle
+		}
+	}
+	return overlay, nil
 }
 
 // requireForkSeedGate refuses fork work while the gate is off, so an atelet
@@ -181,7 +247,15 @@ func (s *Atelet) Seed(ctx context.Context, req *ateletpb.SeedRequest) (resp *ate
 	if err != nil {
 		return nil, err
 	}
-	rootfsPath, rootfsSHA, err := s.ensureSeedRootfs(ctx, actorUID, img)
+	var bundleSource *trustbundle.Source
+	if s.systemInfoVolumes != nil {
+		bundleSource = s.systemInfoVolumes.bundles
+	}
+	overlayFiles, err := collectSeedTrustBundleFiles(req.GetSpec(), bundleSource)
+	if err != nil {
+		return nil, err
+	}
+	rootfsPath, rootfsSHA, err := s.ensureSeedRootfs(ctx, actorUID, img, overlayFiles)
 	if err != nil {
 		return nil, err
 	}

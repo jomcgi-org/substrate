@@ -934,6 +934,9 @@ func (s *AteWorkerService) SeedWorkload(ctx context.Context, req *ateworkerpb.Se
 	if len(req.GetSpec().GetContainers()) != 1 {
 		return nil, apierror.InvalidArgument("spec: a seed has exactly one container, got %d", len(req.GetSpec().GetContainers()))
 	}
+	if err := checkForkContainerMounts(req.GetSpec().GetContainers()[0]); err != nil {
+		return nil, err
+	}
 	if !s.locks.Lock(ctx, req.GetActorUid()) {
 		return nil, fmt.Errorf("gave up waiting for the actor's lock: %w", ctx.Err())
 	}
@@ -964,6 +967,9 @@ func (s *AteWorkerService) ForkWorkload(ctx context.Context, req *ateworkerpb.Fo
 	}
 	if len(req.GetSpec().GetContainers()) != 1 {
 		return nil, apierror.InvalidArgument("spec: a forked actor has exactly one container, got %d", len(req.GetSpec().GetContainers()))
+	}
+	if err := checkForkContainerMounts(req.GetSpec().GetContainers()[0]); err != nil {
+		return nil, err
 	}
 	if !s.locks.Lock(ctx, req.GetActorUid()) {
 		return nil, fmt.Errorf("gave up waiting for the actor's lock: %w", ctx.Err())
@@ -998,6 +1004,16 @@ func (s *AteWorkerService) DropSeed(ctx context.Context, req *ateworkerpb.DropSe
 		return nil, err
 	}
 	return &ateworkerpb.DropSeedResponse{}, nil
+}
+
+// checkForkContainerMounts allows read-only system_info mounts (already baked
+// into the seed's read-only EROFS image by atelet) and refuses all other volume
+// mount kinds on seed/fork workloads.
+func checkForkContainerMounts(ctr *ateworkerpb.Container) error {
+	if len(ctr.GetDurableDirVolumeMounts()) > 0 || len(ctr.GetExternalVolumeMounts()) > 0 || len(ctr.GetImageVolumeMounts()) > 0 {
+		return apierror.InvalidArgument("spec: a forked workload supports only read-only system_info trust_bundle mounts")
+	}
+	return nil
 }
 
 // requireFork refuses seed and fork calls on a worker that was not started to

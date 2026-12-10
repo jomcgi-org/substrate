@@ -15,10 +15,12 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -32,6 +34,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"go.ate.dev/substrate/cmd/atelet/internal/ateletpath"
 	"go.ate.dev/substrate/cmd/atelet/internal/snapshottracker"
+	"go.ate.dev/substrate/cmd/atelet/internal/trustbundle"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/preview"
@@ -41,6 +44,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	certsv1 "k8s.io/api/certificates/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/clock"
 )
 
@@ -103,12 +108,12 @@ type tarErofs struct {
 	builds int
 }
 
-func (b *tarErofs) Build(_ context.Context, img *imagecache.Image, out string) error {
+func (b *tarErofs) Build(_ context.Context, img *imagecache.Image, overlay map[string][]byte, out string) error {
 	b.mu.Lock()
 	b.builds++
 	b.mu.Unlock()
 	var buf bytes.Buffer
-	if err := img.WriteTar(&buf); err != nil {
+	if err := img.WriteTarWithOverlay(&buf, overlay); err != nil {
 		return err
 	}
 	return os.WriteFile(out, buf.Bytes(), 0o644)
@@ -295,9 +300,27 @@ func TestSeedRefusals(t *testing.T) {
 		},
 		want: codes.InvalidArgument,
 	}, {
-		name: "a volume",
+		name: "a durable_dir volume",
 		mutate: func(_ *testing.T, _ *seedFixture, req *ateletpb.SeedRequest) {
 			req.Spec.Volumes = []*ateletpb.Volume{{Name: "scratch", DurableDir: &ateletpb.DurableDirVolumeSource{}}}
+		},
+		want: codes.InvalidArgument,
+	}, {
+		name: "a system_info actor_metadata volume",
+		mutate: func(_ *testing.T, _ *seedFixture, req *ateletpb.SeedRequest) {
+			req.Spec.Volumes = []*ateletpb.Volume{{
+				Name: "meta",
+				SystemInfo: &ateletpb.SystemInfoVolumeSource{
+					DataSources: []*ateletpb.SystemInfoDataSource{{
+						ActorMetadata: &ateletpb.ActorMetadataDataSource{
+							Items: []*ateletpb.ActorMetadataItem{{
+								Field: ateletpb.ActorMetadataField_ACTOR_METADATA_FIELD_NAME,
+								Path:  "name",
+							}},
+						},
+					}},
+				},
+			}}
 		},
 		want: codes.InvalidArgument,
 	}, {
@@ -527,6 +550,104 @@ func TestMkfsErofsPath(t *testing.T) {
 	}
 }
 
+// Seed projects read-only system_info trust_bundle volumes into the seed's
+// rootfs EROFS image so the seed and every forked child inherit the MITM CA.
+func TestSeedProjectsTrustBundleReadOnly(t *testing.T) {
+	f := newSeedFixture(t)
+	mitmPEM := string(testCertPEM(t))
+	ctb := &certsv1.ClusterTrustBundle{
+		ObjectMeta: metav1.ObjectMeta{Name: trustbundle.EgressCTB},
+		Spec:       certsv1.ClusterTrustBundleSpec{TrustBundle: mitmPEM},
+	}
+	f.s.systemInfoVolumes = newSystemInfoVolumeRefresher(
+		trustbundle.NewSource(func(name string) (*certsv1.ClusterTrustBundle, error) {
+			if name == trustbundle.EgressCTB {
+				return ctb, nil
+			}
+			return nil, os.ErrNotExist
+		}, nil),
+		nil,
+	)
+
+	withTrustBundle := func(spec *ateletpb.WorkloadSpec) {
+		spec.Volumes = []*ateletpb.Volume{{
+			Name: "egress-trust",
+			SystemInfo: &ateletpb.SystemInfoVolumeSource{
+				DataSources: []*ateletpb.SystemInfoDataSource{{
+					TrustBundle: &ateletpb.TrustBundleDataSource{
+						Names: []string{trustbundle.EgressName},
+						Path:  "trust-bundle.pem",
+					},
+				}},
+			},
+		}}
+		spec.Containers[0].VolumeMounts = []*ateletpb.VolumeMount{{
+			Name:      "egress-trust",
+			MountPath: "/run/ate/egress-trust-bundle",
+		}}
+	}
+
+	seedReq := f.seedRequest(t)
+	withTrustBundle(seedReq.Spec)
+	resp, err := f.s.Seed(t.Context(), seedReq)
+	if err != nil {
+		t.Fatalf("Seed() with trustBundle = %v", err)
+	}
+	if len(f.worker.seeds) != 1 {
+		t.Fatalf("worker saw %d SeedWorkload calls, want 1", len(f.worker.seeds))
+	}
+	imageBytes, err := os.ReadFile(f.worker.seeds[0].GetRootfsImagePath())
+	if err != nil {
+		t.Fatalf("reading rootfs image: %v", err)
+	}
+	tr := tar.NewReader(bytes.NewReader(imageBytes))
+	var foundPEM string
+	var foundMode int64
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("reading tar stream: %v", err)
+		}
+		if hdr.Name == "run/ate/egress-trust-bundle/trust-bundle.pem" {
+			data, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			foundPEM = string(data)
+			foundMode = hdr.Mode
+		}
+	}
+	if foundPEM != mitmPEM {
+		t.Fatalf("projected trust bundle = %q, want %q", foundPEM, mitmPEM)
+	}
+	if foundMode != 0o444 {
+		t.Errorf("projected trust bundle mode = %#o, want 0444 (read-only)", foundMode)
+	}
+
+	// Forking from the seed with the same trustBundle spec succeeds.
+	forkReq := f.forkRequest(t)
+	withTrustBundle(forkReq.Spec)
+	if _, err := f.s.Fork(t.Context(), forkReq); err != nil {
+		t.Fatalf("Fork() with trustBundle = %v", err)
+	}
+
+	// Updating the trust bundle changes the cache key and produces a new rootfs hash.
+	ctb.Spec.TrustBundle = string(testCertPEM(t))
+	resp2, err := f.s.Seed(t.Context(), seedReq)
+	if err != nil {
+		t.Fatalf("second Seed() after trust bundle rotation = %v", err)
+	}
+	if resp2.GetRootfsSha256() == resp.GetRootfsSha256() {
+		t.Error("rootfs hash did not change after trust bundle rotation")
+	}
+	if f.builder.builds != 2 {
+		t.Errorf("builder.builds = %d, want 2", f.builder.builds)
+	}
+}
+
 // The real mkfs.erofs makes the same image from the same layers. It runs only
 // where ATE_TEST_MKFS_EROFS names the binary, since few hosts have one.
 func TestMkfsErofsIsReproducible(t *testing.T) {
@@ -546,7 +667,7 @@ func TestMkfsErofsIsReproducible(t *testing.T) {
 	var sums []string
 	for i := range 2 {
 		out := filepath.Join(t.TempDir(), fmt.Sprintf("img%d.erofs", i))
-		if err := (mkfsErofs{binary: binary}).Build(t.Context(), img, out); err != nil {
+		if err := (mkfsErofs{binary: binary}).Build(t.Context(), img, nil, out); err != nil {
 			t.Fatalf("Build() = %v", err)
 		}
 		sum, err := fileSHA256(out)
@@ -558,7 +679,7 @@ func TestMkfsErofsIsReproducible(t *testing.T) {
 	if sums[0] != sums[1] {
 		t.Errorf("two builds of one image differ: %v", sums)
 	}
-	if err := (mkfsErofs{binary: "/nonexistent/mkfs.erofs"}).Build(t.Context(), img, filepath.Join(t.TempDir(), "x")); err == nil {
+	if err := (mkfsErofs{binary: "/nonexistent/mkfs.erofs"}).Build(t.Context(), img, nil, filepath.Join(t.TempDir(), "x")); err == nil {
 		t.Error("Build() succeeded with no mkfs.erofs")
 	}
 }

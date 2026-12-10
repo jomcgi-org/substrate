@@ -214,3 +214,67 @@ func TestImageWriteTarBadWhiteout(t *testing.T) {
 		t.Error("WriteTar() accepted a whiteout outside the layer")
 	}
 }
+
+func TestImageWriteTarWithOverlay(t *testing.T) {
+	base := writeTestLayer(t, map[string]string{
+		"bin/sh": "busybox",
+		"etc/":   "",
+	}, nil)
+	img := &Image{LayerDirs: []string{base}}
+
+	overlay := map[string][]byte{
+		"run/ate/egress-trust-bundle/trust-bundle.pem": []byte("-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"),
+	}
+	var buf bytes.Buffer
+	if err := img.WriteTarWithOverlay(&buf, overlay); err != nil {
+		t.Fatalf("WriteTarWithOverlay() = %v", err)
+	}
+	got, order := readTar(t, buf.Bytes())
+	if !slices.IsSorted(order) {
+		t.Errorf("entries are not in path order: %v", order)
+	}
+	for _, wantDir := range []string{"run/", "run/ate/", "run/ate/egress-trust-bundle/"} {
+		if got[wantDir] != "/" {
+			t.Errorf("missing synthesized parent dir %q (got %q)", wantDir, got[wantDir])
+		}
+	}
+	if got["run/ate/egress-trust-bundle/trust-bundle.pem"] != string(overlay["run/ate/egress-trust-bundle/trust-bundle.pem"]) {
+		t.Errorf("overlay file content = %q", got["run/ate/egress-trust-bundle/trust-bundle.pem"])
+	}
+
+	// Verify the overlay file is read-only (0444).
+	tr := tar.NewReader(bytes.NewReader(buf.Bytes()))
+	var found bool
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr.Name == "run/ate/egress-trust-bundle/trust-bundle.pem" {
+			found = true
+			if hdr.Mode != 0o444 {
+				t.Errorf("overlay mode = %#o, want 0444", hdr.Mode)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("overlay entry not found in tar stream")
+	}
+
+	// Deterministic across calls.
+	var again bytes.Buffer
+	if err := img.WriteTarWithOverlay(&again, overlay); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(buf.Bytes(), again.Bytes()) {
+		t.Error("WriteTarWithOverlay() output differs between runs")
+	}
+
+	// Traversal paths are rejected.
+	if err := img.WriteTarWithOverlay(io.Discard, map[string][]byte{"../escape": []byte("x")}); err == nil {
+		t.Error("WriteTarWithOverlay() accepted traversal path")
+	}
+}

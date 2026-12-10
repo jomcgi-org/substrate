@@ -30,10 +30,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// mergedEntry is one path of the merged filesystem and the layer that supplies it.
+// mergedEntry is one path of the merged filesystem and the layer (or in-memory
+// read-only overlay) that supplies it.
 type mergedEntry struct {
-	layerDir string
-	info     fs.FileInfo
+	layerDir   string
+	info       fs.FileInfo
+	overlayDir bool
+	overlay    []byte
 }
 
 // WriteTar writes the merged filesystem of the image as a tar stream: every
@@ -45,11 +48,24 @@ type mergedEntry struct {
 // owner and modification time. Hard links come out as separate files, and
 // extended attributes, file capabilities included, are not written.
 func (img *Image) WriteTar(w io.Writer) error {
+	return img.WriteTarWithOverlay(w, nil)
+}
+
+// WriteTarWithOverlay is WriteTar with additional read-only files (keyed by
+// clean relative path from the root filesystem, e.g.
+// "run/ate/egress-trust-bundle/trust-bundle.pem") overlaid on top of the image
+// layers. Missing parent directories are synthesized with mode 0755, and
+// overlay files are written read-only (mode 0444), owned by 0:0 with a zero
+// timestamp so the stream stays deterministic.
+func (img *Image) WriteTarWithOverlay(w io.Writer, overlay map[string][]byte) error {
 	merged := map[string]mergedEntry{}
 	for _, layerDir := range img.LayerDirs {
 		if err := applyLayer(merged, layerDir); err != nil {
 			return fmt.Errorf("while merging layer %s: %w", layerDir, err)
 		}
+	}
+	if err := applyOverlayFiles(merged, overlay); err != nil {
+		return err
 	}
 	paths := make([]string, 0, len(merged))
 	for p := range merged {
@@ -64,6 +80,41 @@ func (img *Image) WriteTar(w io.Writer) error {
 		}
 	}
 	return tw.Close()
+}
+
+func applyOverlayFiles(merged map[string]mergedEntry, overlay map[string][]byte) error {
+	if len(overlay) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(overlay))
+	for k := range overlay {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, raw := range keys {
+		name, skip, err := validateTarName(raw)
+		if err != nil || skip {
+			return fmt.Errorf("invalid overlay path %q", raw)
+		}
+		parts := strings.Split(name, "/")
+		for i := 1; i < len(parts); i++ {
+			dir := strings.Join(parts[:i], "/")
+			prev, exists := merged[dir]
+			if !exists {
+				merged[dir] = mergedEntry{overlayDir: true}
+			} else if !prev.overlayDir && (prev.info == nil || !prev.info.IsDir()) {
+				removeTree(merged, dir, false)
+				merged[dir] = mergedEntry{overlayDir: true}
+			}
+		}
+		removeTree(merged, name, false)
+		data := overlay[raw]
+		if data == nil {
+			data = []byte{}
+		}
+		merged[name] = mergedEntry{overlay: data}
+	}
+	return nil
 }
 
 // applyLayer applies one layer to merged. The layer's whiteouts and opaque
@@ -141,6 +192,29 @@ func removeTree(merged map[string]mergedEntry, name string, self bool) {
 }
 
 func writeTarEntry(tw *tar.Writer, name string, e mergedEntry) error {
+	if e.overlayDir {
+		return tw.WriteHeader(&tar.Header{
+			Typeflag: tar.TypeDir,
+			Name:     name + "/",
+			Mode:     0o755,
+			ModTime:  time.Unix(0, 0),
+			Format:   tar.FormatPAX,
+		})
+	}
+	if e.overlay != nil {
+		if err := tw.WriteHeader(&tar.Header{
+			Typeflag: tar.TypeReg,
+			Name:     name,
+			Mode:     0o444,
+			Size:     int64(len(e.overlay)),
+			ModTime:  time.Unix(0, 0),
+			Format:   tar.FormatPAX,
+		}); err != nil {
+			return err
+		}
+		_, err := tw.Write(e.overlay)
+		return err
+	}
 	info := e.info
 	hdr, err := tar.FileInfoHeader(info, "")
 	if err != nil {
