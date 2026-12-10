@@ -144,12 +144,77 @@ func TestValidateCreateActorTemplateRequest_ForkConfig(t *testing.T) {
 		}},
 		want: field.ErrorList{field.Required(field.NewPath("actor_template", "containers").Index(0).Child("wakeup_probe"), "")},
 	}, {
-		name:  "volumes",
+		name:  "durable_dir volume forbidden",
 		gates: "ForkSeed",
 		mutate: []func(*ateapi.ActorTemplate){func(tmpl *ateapi.ActorTemplate) {
 			tmpl.Volumes = []*ateapi.Volume{{Name: "scratch", DurableDir: &ateapi.DurableDirVolumeSource{}}}
 		}},
-		want: field.ErrorList{field.Forbidden(field.NewPath("actor_template", "volumes"), "")},
+		want: field.ErrorList{field.Forbidden(field.NewPath("actor_template", "volumes").Index(0), "")},
+	}, {
+		name:  "image volume forbidden",
+		gates: "ForkSeed",
+		mutate: []func(*ateapi.ActorTemplate){func(tmpl *ateapi.ActorTemplate) {
+			tmpl.Volumes = []*ateapi.Volume{{
+				Name:  "assets",
+				Image: &ateapi.ImageVolumeSource{Reference: tmpl.Containers[0].Image},
+			}}
+		}},
+		want: field.ErrorList{field.Forbidden(field.NewPath("actor_template", "volumes").Index(0), "")},
+	}, {
+		name:  "external volume forbidden",
+		gates: "ForkSeed,ExternalVolumes",
+		mutate: []func(*ateapi.ActorTemplate){func(tmpl *ateapi.ActorTemplate) {
+			tmpl.Volumes = []*ateapi.Volume{{
+				Name: "pvc",
+				External: &ateapi.ExternalVolumeSource{
+					Template: &ateapi.ExternalVolumeTemplate{
+						CapacityBytes:    1 << 30,
+						StorageClassName: "standard",
+					},
+				},
+			}}
+		}},
+		want: field.ErrorList{field.Forbidden(field.NewPath("actor_template", "volumes").Index(0), "")},
+	}, {
+		name:  "system_info actor_metadata forbidden",
+		gates: "ForkSeed",
+		mutate: []func(*ateapi.ActorTemplate){func(tmpl *ateapi.ActorTemplate) {
+			tmpl.Volumes = []*ateapi.Volume{{
+				Name: "meta",
+				SystemInfo: &ateapi.SystemInfoVolumeSource{
+					DataSources: []*ateapi.SystemInfoDataSource{{
+						ActorMetadata: &ateapi.ActorMetadataDataSource{
+							Items: []*ateapi.ActorMetadataItem{{
+								Field: ateapi.ActorMetadataField_ACTOR_METADATA_FIELD_NAME,
+								Path:  "name",
+							}},
+						},
+					}},
+				},
+			}}
+		}},
+		want: field.ErrorList{field.Forbidden(field.NewPath("actor_template", "volumes").Index(0).Child("system_info", "data_sources").Index(0).Child("actor_metadata"), "")},
+	}, {
+		name:  "system_info trust_bundle volume and mount allowed",
+		gates: "ForkSeed",
+		mutate: []func(*ateapi.ActorTemplate){func(tmpl *ateapi.ActorTemplate) {
+			tmpl.ForkConfig.Egress = ateapi.ForkEgress_FORK_EGRESS_GATEWAY
+			tmpl.Volumes = []*ateapi.Volume{{
+				Name: "egress-trust",
+				SystemInfo: &ateapi.SystemInfoVolumeSource{
+					DataSources: []*ateapi.SystemInfoDataSource{{
+						TrustBundle: &ateapi.TrustBundleDataSource{
+							Names: []string{"egress-mitm.ate.dev", "system-roots.ate.dev"},
+							Path:  "trust-bundle.pem",
+						},
+					}},
+				},
+			}}
+			tmpl.Containers[0].VolumeMounts = []*ateapi.VolumeMount{{
+				Name:      "egress-trust",
+				MountPath: "/run/ate/egress-trust-bundle",
+			}}
+		}},
 	}, {
 		name:  "golden snapshots on",
 		gates: "ForkSeed",

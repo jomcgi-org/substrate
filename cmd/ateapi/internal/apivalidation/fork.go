@@ -46,10 +46,11 @@ func ValidateCustom_ForkConfig_SeedResources(_ context.Context, _ operation.Oper
 // template and the rest of it. It does nothing for a template without
 // fork_config.
 //
-// A seed boots from one root filesystem image and has no volumes, so the
-// template has exactly one container and none. A forked actor is ready when its
-// wakeup probe passes, and has no snapshots to restore, so golden snapshots
-// are off.
+// A seed boots from one root filesystem image and allows only read-only
+// system_info trust_bundle volumes (projected into the seed's read-only EROFS
+// image by atelet), so the template has exactly one container and no other
+// volumes. A forked actor is ready when its wakeup probe passes, and has no
+// snapshots to restore, so golden snapshots are off.
 func validateForkTemplate(fldPath *field.Path, tmpl *ateapi.ActorTemplate) field.ErrorList {
 	fork := tmpl.GetForkConfig()
 	if fork == nil {
@@ -75,8 +76,22 @@ func validateForkTemplate(fldPath *field.Path, tmpl *ateapi.ActorTemplate) field
 			}
 		}
 	}
-	if len(tmpl.GetVolumes()) > 0 {
-		errs = append(errs, field.Forbidden(fldPath.Child("volumes"), "a template with fork_config has no volumes"))
+	for i, vol := range tmpl.GetVolumes() {
+		volPath := fldPath.Child("volumes").Index(i)
+		si := vol.GetSystemInfo()
+		if si == nil {
+			errs = append(errs, field.Forbidden(volPath, "a template with fork_config allows only system_info trust_bundle volumes"))
+			continue
+		}
+		for j, ds := range si.GetDataSources() {
+			if ds.GetTrustBundle() == nil {
+				dsPath := volPath.Child("system_info", "data_sources").Index(j)
+				if ds.GetActorMetadata() != nil {
+					dsPath = dsPath.Child("actor_metadata")
+				}
+				errs = append(errs, field.Forbidden(dsPath, "a template with fork_config allows only trust_bundle system_info data sources"))
+			}
+		}
 	}
 	if tmpl.GetSnapshotConfig().GetGoldenSnapshotConfig().GetMode() != ateapi.GoldenSnapshotMode_GOLDEN_SNAPSHOT_MODE_DISABLED {
 		errs = append(errs, field.Required(fldPath.Child("snapshot_config", "golden_snapshot_config", "mode"), "a template with fork_config must disable golden snapshots"))

@@ -20,10 +20,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"go.ate.dev/substrate/cmd/atelet/internal/ateletpath"
@@ -70,9 +72,10 @@ func mkfsErofsPath(flag string) string {
 	return path
 }
 
-// erofsBuilder writes the merged filesystem of img as an EROFS image at out.
+// erofsBuilder writes the merged filesystem of img (plus any read-only
+// overlay files such as projected trust bundles) as an EROFS image at out.
 type erofsBuilder interface {
-	Build(ctx context.Context, img *imagecache.Image, out string) error
+	Build(ctx context.Context, img *imagecache.Image, overlay map[string][]byte, out string) error
 }
 
 // mkfsErofs builds the image with mkfs.erofs, which reads the merged
@@ -84,13 +87,13 @@ type mkfsErofs struct {
 	binary string
 }
 
-func (m mkfsErofs) Build(ctx context.Context, img *imagecache.Image, out string) error {
+func (m mkfsErofs) Build(ctx context.Context, img *imagecache.Image, overlay map[string][]byte, out string) error {
 	pr, pw := io.Pipe()
 	cmd := exec.CommandContext(ctx, m.binary, "--tar=f", "-E", "noinline_data", "-T", "0", "-U", erofsUUID, "--quiet", out)
 	cmd.Stdin = pr
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	go func() { pw.CloseWithError(img.WriteTar(pw)) }()
+	go func() { pw.CloseWithError(img.WriteTarWithOverlay(pw, overlay)) }()
 	if err := cmd.Run(); err != nil {
 		pr.CloseWithError(err)
 		return fmt.Errorf("while running %s: %w: %s", m.binary, err, strings.TrimSpace(stderr.String()))
@@ -102,17 +105,24 @@ func (m mkfsErofs) Build(ctx context.Context, img *imagecache.Image, out string)
 // directory, building it into the cache when the cache has none, and returns
 // its path and content hash. The cached copy's hash is checked here on every
 // call, so a file that changed on disk after it was built does not boot a seed.
-func (s *Atelet) ensureSeedRootfs(ctx context.Context, actorUID string, img *imagecache.Image) (path, sha string, err error) {
+//
+// When overlay is non-empty (projected read-only system_info trust_bundle
+// files), its content hash is included in the cache key so trust bundle
+// updates produce a distinct EROFS image.
+func (s *Atelet) ensureSeedRootfs(ctx context.Context, actorUID string, img *imagecache.Image, overlay map[string][]byte) (path, sha string, err error) {
 	if s.erofs == nil {
 		return "", "", apierror.FailedPrecondition("atelet has no mkfs.erofs to build a seed image with")
 	}
 	key := filecache.URIKey("seed-rootfs", erofsRecipe, img.Digest.String())
+	if len(overlay) > 0 {
+		key = filecache.URIKey("seed-rootfs", erofsRecipe, img.Digest.String(), hashOverlayFiles(overlay))
+	}
 	dst := ateletpath.SeedRootfsDir(actorUID)
 	if err := os.RemoveAll(dst); err != nil {
 		return "", "", wrapFileSystemErr("while removing a stale seed rootfs", err)
 	}
 	if err := s.sandboxAssetCache.GetDirTo(ctx, key, dst, func(ctx context.Context, dir string) error {
-		return buildRootfsEntry(ctx, s.erofs, img, dir)
+		return buildRootfsEntry(ctx, s.erofs, img, overlay, dir)
 	}); err != nil {
 		return "", "", fmt.Errorf("while building the seed rootfs image: %w", err)
 	}
@@ -132,9 +142,9 @@ func (s *Atelet) ensureSeedRootfs(ctx context.Context, actorUID string, img *ima
 }
 
 // buildRootfsEntry builds one cache entry: the image and its hash.
-func buildRootfsEntry(ctx context.Context, builder erofsBuilder, img *imagecache.Image, dir string) error {
+func buildRootfsEntry(ctx context.Context, builder erofsBuilder, img *imagecache.Image, overlay map[string][]byte, dir string) error {
 	out := filepath.Join(dir, rootfsImageName)
-	if err := builder.Build(ctx, img, out); err != nil {
+	if err := builder.Build(ctx, img, overlay, out); err != nil {
 		return err
 	}
 	sum, err := fileSHA256(out)
@@ -142,6 +152,17 @@ func buildRootfsEntry(ctx context.Context, builder erofsBuilder, img *imagecache
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, rootfsHashName), []byte(sum+"\n"), 0o644)
+}
+
+func hashOverlayFiles(overlay map[string][]byte) string {
+	h := sha256.New()
+	for _, p := range slices.Sorted(maps.Keys(overlay)) {
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+		h.Write(overlay[p])
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func fileSHA256(path string) (string, error) {
