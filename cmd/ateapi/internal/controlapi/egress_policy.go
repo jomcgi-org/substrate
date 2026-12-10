@@ -58,6 +58,17 @@ func (s *RPCService) GetActorEgressPolicy(ctx context.Context, req *ateapi.GetAc
 }
 
 func (s *ServiceImpl) GetEgressPolicy(ctx context.Context, actorRef resources.ActorRef) (*ateapi.EgressPolicy, error) {
+	actor, err := s.store.GetActor(ctx, actorRef)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, apierror.NotFound("EgressPolicy for actor %s not found", actorRef)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("while getting Actor for egress policy: %w", err)
+	}
+	if actor.GetStatus().GetFork().GetParentActor() != nil {
+		policy, _, err := s.SynthesizeForkChildEgressPolicy(ctx, actor)
+		return policy, err
+	}
 	policy, err := s.store.GetEgressPolicy(ctx, actorRef)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, apierror.NotFound("EgressPolicy for actor %s not found", actorRef)

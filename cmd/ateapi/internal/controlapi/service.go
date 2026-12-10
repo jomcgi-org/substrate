@@ -92,6 +92,9 @@ func NewRPCService(
 ) *RPCService {
 	impl := newServiceImpl(persistence, storageClassLister)
 	impl.clusterSnapshotLocation = snapshotLocation
+	impl.actorJWTIssuer = actorJWTIssuer
+	impl.actorIDJWTPool = actorIDJWTPool
+	impl.forkEgressConfig = DefaultForkEgressConfig()
 	s := &RPCService{
 		impl:                  impl,
 		persistence:           persistence,
@@ -168,6 +171,19 @@ func (s *RPCService) GetPlugin(ctx context.Context, driverName string) (volume.V
 	return csiPlugin, nil
 }
 
+// SetForkEgressConfig configures parent-inherited MCP egress synthesis and
+// parent JWT audience validation for forked actors created with parent_actor.
+func (s *RPCService) SetForkEgressConfig(cfg ForkEgressConfig) {
+	if si := s.serviceImpl(); si != nil {
+		si.forkEgressConfig = cfg
+	}
+}
+
+func (s *RPCService) serviceImpl() *ServiceImpl {
+	si, _ := s.impl.(*ServiceImpl)
+	return si
+}
+
 // ServiceImpl implements store.Interface and provides the "middleware" layer
 // between the RPC and storage layers.  It enforces invariants and validation
 // rules, and may implement additional logic beyond the storage layer.
@@ -183,6 +199,11 @@ type ServiceImpl struct {
 	// clusterSnapshotLocation is ate-api-server's --snapshot-location; see
 	// resolveSnapshotLocation.
 	clusterSnapshotLocation string
+
+	actorJWTIssuer   string
+	actorIDJWTPool   localjwtauthority.Pool
+	forkEgressConfig ForkEgressConfig
+	clock            func() time.Time
 }
 
 var _ store.Interface = (*ServiceImpl)(nil)

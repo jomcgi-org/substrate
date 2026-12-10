@@ -49,6 +49,10 @@ type Pool interface {
 	// SignJWT signs a JWT with the given claims.
 	SignJWT(*actoridjwt.Claims) (string, error)
 
+	// VerifyJWT verifies a compact JWT against the pool's verification keys at
+	// time now and returns its decoded actor identity claims.
+	VerifyJWT(token string, now time.Time) (*actoridjwt.Claims, error)
+
 	// VerificationKeys returns the verification key set of this pool, for
 	// exporting via OpenID Connect Discovery.
 	VerificationKeys() ([]*VerificationKey, error)
@@ -127,6 +131,14 @@ func (p *RefreshingPool) VerificationKeys() ([]*VerificationKey, error) {
 	return p.pool.VerificationKeys()
 }
 
+func (p *RefreshingPool) VerifyJWT(token string, now time.Time) (*actoridjwt.Claims, error) {
+	keys, err := p.VerificationKeys()
+	if err != nil {
+		return nil, err
+	}
+	return verifyJWTWithKeys(keys, token, now)
+}
+
 type ConcretePool struct {
 	Authorities []*Authority
 	// Which authority is active for signing?
@@ -188,6 +200,14 @@ func (p *ConcretePool) VerificationKeys() ([]*VerificationKey, error) {
 		keys = append(keys, vk)
 	}
 	return keys, nil
+}
+
+func (p *ConcretePool) VerifyJWT(token string, now time.Time) (*actoridjwt.Claims, error) {
+	keys, err := p.VerificationKeys()
+	if err != nil {
+		return nil, err
+	}
+	return verifyJWTWithKeys(keys, token, now)
 }
 
 // AddAuthority adds authority to the pool without activating it, so relying
