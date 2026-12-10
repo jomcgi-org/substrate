@@ -15,7 +15,12 @@
 package localjwtauthority
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -130,5 +135,51 @@ func TestPoolVerifyJWT(t *testing.T) {
 				t.Errorf("gotWorker.Kind = %v, want KindWorkerForActor", gotWorker.Kind)
 			}
 		})
+	}
+}
+
+func TestVerifyJWT_ES384(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey(P-384): %v", err)
+	}
+	wireClaims, err := actoridjwt.ClaimsToWire(&actoridjwt.Claims{
+		Kind:       actoridjwt.KindActor,
+		Issuer:     "https://idp.example.com",
+		Subject:    "actor/team-a/agent-1",
+		Audiences:  []string{"factory-run"},
+		Expiration: now.Add(5 * time.Minute),
+		NotBefore:  now.Add(-time.Minute),
+		IssuedAt:   now,
+		Substrate: actoridjwt.SubstrateClaims{
+			Atespace:  "team-a",
+			ActorName: "agent-1",
+			ActorUID:  "01234567-89ab-cdef-0123-456789abcdef",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdrBytes, _ := json.Marshal(wireHeader{Type: "JWT", Algorithm: "ES384", KeyID: "p384-1"})
+	payBytes, _ := json.Marshal(wireClaims)
+	signingInput := base64.RawURLEncoding.EncodeToString(hdrBytes) + "." + base64.RawURLEncoding.EncodeToString(payBytes)
+	digest := hashBytes(crypto.SHA384.New(), []byte(signingInput))
+	r, s, err := ecdsa.Sign(rand.Reader, key, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := make([]byte, 96)
+	r.FillBytes(sig[:48])
+	s.FillBytes(sig[48:])
+	token := signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
+
+	keys := []*VerificationKey{{KeyID: "p384-1", Algorithm: "ES384", PublicKey: key.Public()}}
+	got, err := verifyJWTWithKeys(keys, token, now)
+	if err != nil {
+		t.Fatalf("verifyJWTWithKeys(ES384): %v", err)
+	}
+	if got.Substrate.ActorName != "agent-1" {
+		t.Errorf("ActorName = %q, want agent-1", got.Substrate.ActorName)
 	}
 }
