@@ -119,6 +119,23 @@ func ValidateActorUpdate(ctx context.Context, gates *preview.Gates, fldPath *fie
 	return errs
 }
 
+// ValidateCustom_CreateActorRequest requires parent_actor and parent_actor_jwt
+// to be either both set or both unset.
+func ValidateCustom_CreateActorRequest(_ context.Context, _ operation.Operation, fldPath *field.Path, req, _ *ateapi.CreateActorRequest) field.ErrorList {
+	if req == nil {
+		return nil
+	}
+	hasParent := req.GetParentActor() != nil
+	hasJWT := req.GetParentActorJwt() != ""
+	if hasParent && !hasJWT {
+		return field.ErrorList{field.Required(fldPath.Child("parent_actor_jwt"), "must be set when parent_actor is specified")}
+	}
+	if !hasParent && hasJWT {
+		return field.ErrorList{field.Required(fldPath.Child("parent_actor"), "must be set when parent_actor_jwt is specified")}
+	}
+	return nil
+}
+
 // This exists to do partial validation of the target resource in an update.
 func ValidateCustom_UpdateActorRequest_Actor(ctx context.Context, op operation.Operation, fldPath *field.Path, actor, _ *ateapi.Actor) field.ErrorList {
 	if actor == nil || actor.Metadata == nil {

@@ -72,13 +72,22 @@ func (s *RPCService) CreateActor(ctx context.Context, req *ateapi.CreateActorReq
 	setSpanActorRefAttributes(ctx, resources.ActorRefFromActor(inActor))
 
 	// Handle the creation, including validation of the final stored object.
-	stored, err := s.impl.CreateActor(ctx, inActor)
+	var stored *ateapi.Actor
+	if si := s.serviceImpl(); si != nil && (req.GetParentActor() != nil || req.GetParentActorJwt() != "") {
+		stored, err = si.CreateActorWithParent(ctx, inActor, req.GetParentActor(), req.GetParentActorJwt())
+	} else {
+		stored, err = s.impl.CreateActor(ctx, inActor)
+	}
 	setSpanActorAttributes(ctx, stored)
 
 	return stored, err
 }
 
 func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*ateapi.Actor, error) {
+	return s.CreateActorWithParent(ctx, inActor, nil, "")
+}
+
+func (s *ServiceImpl) CreateActorWithParent(ctx context.Context, inActor *ateapi.Actor, parentRef *ateapi.ObjectRef, parentJWT string) (*ateapi.Actor, error) {
 	// Check that the referenced ActorTemplate exists.
 	// FIXME: This is not atomic and it is not a guarantee that the template
 	// will still exist later.  Checking it here produces a nice error UX, but
@@ -92,6 +101,17 @@ func (s *ServiceImpl) CreateActor(ctx context.Context, inActor *ateapi.Actor) (*
 	fork, err := forkForCreate(ctx, s.gates, inActor, template)
 	if err != nil {
 		return nil, err
+	}
+	if parentRef != nil || parentJWT != "" {
+		parentActor, err := s.verifyForkParent(ctx, template, parentRef, parentJWT)
+		if err != nil {
+			return nil, err
+		}
+		fork.ParentActor = &ateapi.ObjectRef{
+			Atespace: parentActor.GetMetadata().GetAtespace(),
+			Name:     parentActor.GetMetadata().GetName(),
+		}
+		fork.ParentActorUid = parentActor.GetMetadata().GetUid()
 	}
 
 	// Resolve the explicit tag, or freeze the template's current golden default.
@@ -586,10 +606,36 @@ func (s *RPCService) MintActorJwt(ctx context.Context, req *ateapi.MintActorJwtR
 	} else if err != nil {
 		return nil, fmt.Errorf("while retrieving actor: %w", err)
 	}
+	if !isActiveActor(dbActor) {
+		return nil, apierror.NotFound("actor not found")
+	}
 
 	// We only issue tokens with audience bindings.
 	if len(req.GetAudiences()) == 0 {
 		return nil, fmt.Errorf("at least one audience must be requested")
+	}
+
+	// For a fork child with a verified parent_actor, verify both child and
+	// parent still exist, confirm every requested audience is permitted by the
+	// child's dynamically filtered egress policy, and mint with the parent's
+	// identity so downstream MCP servers enforce the caller's permissions.
+	subjectActor := dbActor
+	if dbActor.GetStatus().GetFork().GetParentActor() != nil {
+		si := s.serviceImpl()
+		if si == nil {
+			return nil, apierror.Internal("cannot resolve fork parent policy")
+		}
+		filteredPolicy, parentActor, err := si.SynthesizeForkChildEgressPolicy(ctx, dbActor)
+		if err != nil {
+			return nil, err
+		}
+		permitted := permittedActorJWTAudiences(filteredPolicy)
+		for _, aud := range req.GetAudiences() {
+			if _, ok := permitted[aud]; !ok {
+				return nil, apierror.PermissionDenied("requested audience %q is not permitted by the forked actor's egress policy", aud)
+			}
+		}
+		subjectActor = parentActor
 	}
 
 	// JWT timestamps have one-second resolution; truncating keeps expire_time
@@ -599,7 +645,7 @@ func (s *RPCService) MintActorJwt(ctx context.Context, req *ateapi.MintActorJwtR
 	actorClaims := &actoridjwt.Claims{
 		Kind:       actoridjwt.KindActor,
 		Issuer:     s.actorJWTIssuer,
-		Subject:    fmt.Sprintf("%s/%s/%s", actoridjwt.KindActor.SubjectPrefix(), dbActor.GetMetadata().GetAtespace(), dbActor.GetMetadata().GetName()),
+		Subject:    fmt.Sprintf("%s/%s/%s", actoridjwt.KindActor.SubjectPrefix(), subjectActor.GetMetadata().GetAtespace(), subjectActor.GetMetadata().GetName()),
 		Audiences:  req.GetAudiences(),
 		Expiration: expiresAt,
 		NotBefore:  now.Add(-actorCredentialClockSkew),
@@ -609,9 +655,9 @@ func (s *RPCService) MintActorJwt(ctx context.Context, req *ateapi.MintActorJwtR
 		ClientCertificateSHA256: req.GetClientCertificateSha256(),
 
 		Substrate: actoridjwt.SubstrateClaims{
-			Atespace:  dbActor.GetMetadata().GetAtespace(),
-			ActorName: dbActor.GetMetadata().GetName(),
-			ActorUID:  dbActor.GetMetadata().GetUid(),
+			Atespace:  subjectActor.GetMetadata().GetAtespace(),
+			ActorName: subjectActor.GetMetadata().GetName(),
+			ActorUID:  subjectActor.GetMetadata().GetUid(),
 		},
 	}
 
@@ -659,6 +705,12 @@ func (s *RPCService) MintActorCertificate(ctx context.Context, req *ateapi.MintA
 	}
 	if dbActor.GetMetadata().GetUid() != req.GetActorUid() {
 		return nil, apierror.Aborted("conflict; actor has been deleted and recreated")
+	}
+	// A fork child with a parent_actor speaks with the parent's identity in
+	// JWTs. Do not issue a certificate that names the child for the same
+	// destination, and do not issue one that names the parent.
+	if dbActor.GetStatus().GetFork().GetParentActor() != nil {
+		return nil, apierror.PermissionDenied("client certificates are not issued to a forked actor with a parent_actor")
 	}
 
 	// Parse the CSR.

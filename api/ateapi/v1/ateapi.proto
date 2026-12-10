@@ -1779,8 +1779,25 @@ message ActorFork {
   // empty, since Workers are global-scoped.
   //
   // +k8s:optional
-  // +k8s:beta(since: "0.0")=+k8s:subfield(atespace)=+k8s:forbidden # TODO: get rid of beta prefix
+  // +k8s:subfield(atespace)=+k8s:forbidden
   ObjectRef pinned_worker = 5;
+
+  // parent_actor is the verified caller Actor whose allowlisted MCP egress
+  // rules and identity this forked Actor inherits. Set only by the control
+  // plane at creation when CreateActorRequest carries a verified parent_actor
+  // and parent_actor_jwt.
+  //
+  // +k8s:optional
+  // +k8s:subfield(atespace)=+k8s:required
+  ObjectRef parent_actor = 6;
+
+  // parent_actor_uid is the UID of parent_actor at the time this forked Actor
+  // was created. Dynamic egress policy and JWT minting require parent_actor to
+  // still exist with this UID.
+  //
+  // +k8s:optional
+  // +k8s:format=k8s-uuid
+  string parent_actor_uid = 7;
 }
 
 // ResourceRequirements are the compute resources a workload may use.
@@ -2622,11 +2639,33 @@ message GetActorRequest {
 }
 
 // Request to create a new Actor.
+//
+// +k8s:customValidation # parent_actor and parent_actor_jwt must be set together
 message CreateActorRequest {
   // The actor to create.
   //
   // +k8s:required
   Actor actor = 1;
+
+  // parent_actor names an existing Actor whose allowlisted MCP egress rules
+  // and identity a forked child Actor inherits. Only valid when the actor's
+  // template has fork_config with FORK_EGRESS_GATEWAY. Must be paired with
+  // parent_actor_jwt.
+  //
+  // +k8s:optional
+  // +k8s:subfield(atespace)=+k8s:required
+  // +k8s:ifDisabled(ForkSeed)=+k8s:forbidden
+  ObjectRef parent_actor = 2 [ (field).preview_gate.name = "ForkSeed" ];
+
+  // parent_actor_jwt is a Substrate-issued actor JWT proving possession of
+  // parent_actor's identity. Write-only: verified at CreateActor time and
+  // never persisted or logged. Must be paired with parent_actor.
+  //
+  // +k8s:optional
+  // +k8s:maxLength=16384
+  // +k8s:ifDisabled(ForkSeed)=+k8s:forbidden
+  string parent_actor_jwt = 3
+      [ debug_redact = true, (field).preview_gate.name = "ForkSeed" ];
 }
 
 // Request to update mutable fields on an existing Actor.

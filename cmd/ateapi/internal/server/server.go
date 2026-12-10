@@ -89,10 +89,13 @@ type Config struct {
 	ActorIDCAs          localca.Pool
 
 	DefaultEgressGatewayAddress string
-	TemplateResyncInterval      time.Duration
-	TemplateReconcilerWorkers   int
-	IncludeErrorDebugInfo       bool
-	PreviewGates                *preview.Gates
+	// ForkEgress configures what a forked actor inherits from its parent. The
+	// zero value means controlapi.DefaultForkEgressConfig.
+	ForkEgress                controlapi.ForkEgressConfig
+	TemplateResyncInterval    time.Duration
+	TemplateReconcilerWorkers int
+	IncludeErrorDebugInfo     bool
+	PreviewGates              *preview.Gates
 
 	Meter metric.Meter
 }
@@ -166,6 +169,10 @@ func New(ctx, startupCtx context.Context, cfg Config) (*Server, error) {
 		cfg.SnapshotLocation,
 		cfg.PreviewGates,
 	)
+
+	if !cfg.ForkEgress.IsZero() {
+		controlSrv.SetForkEgressConfig(cfg.ForkEgress)
+	}
 
 	methodGates, err := controlapi.PreviewMethodGates(ateapi.File_api_ateapi_v1_ateapi_proto.Services())
 	if err != nil {

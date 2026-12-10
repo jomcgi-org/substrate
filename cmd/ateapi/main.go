@@ -89,6 +89,10 @@ var (
 	actorIDJWTPoolFile          = pflag.String("actor-id-jwt-pool", "", "The file that contains the serialized JWT authority pool for signing actor JWTs")
 	actorJWTIssuer              = pflag.String("actor-jwt-issuer", "", "Issuer URL placed in the iss claim of actor JWTs. Relying parties fetch <issuer>/.well-known/openid-configuration to verify them. Must be https with no query or fragment. Required.")
 	defaultEgressGatewayAddress = pflag.String("default-egress-gateway-address", "", "Default address (host:port) of the egress PEP that each actor's atunnel dials. Sent on every atelet Run and Restore, so it takes effect at the actor's next activation. Empty leaves actors with no TCP egress.")
+	forkParentJWTAudiences      = pflag.StringSlice("fork-parent-jwt-audiences", []string{controlapi.DefaultForkParentJWTAudience}, "Accepted aud claims on CreateActorRequest.parent_actor_jwt when a forked actor inherits its parent's MCP egress policy.")
+	forkAllowedMCPHosts         = pflag.StringSlice("fork-allowed-mcp-hosts", nil, "Allowlist of destination hostnames (or host:port entries) that a forked actor with a verified parent_actor may inherit from its parent's EgressPolicy. Non-matching rules are never inherited.")
+	forkWorkersAISecretURI      = pflag.String("fork-workers-ai-secret-uri", "", "Optional ate-secret:// URI appended as an HTTPS Authorization: Bearer rule for --fork-workers-ai-host on forked actors with a verified parent_actor. Supports {atespace} placeholder for the child actor's atespace.")
+	forkWorkersAIHost           = pflag.String("fork-workers-ai-host", controlapi.DefaultForkWorkersAIHost, "HTTPS hostname for the optional Workers AI rule synthesized on forked actors when --fork-workers-ai-secret-uri is set.")
 
 	actorIDCAPoolFile      = pflag.String("actor-id-ca-pool", "", "The file that contains the CA pool for signing actor JWTs")
 	podIdentityCACerts     = pflag.String("pod-identity-ca-certs", "", "The file that contains the pod-identity CA bundle, used both for verifying client certificates presented to the gRPC server and for verifying atelet serving certificates when dialing atelet. If empty, client-cert verification is disabled and atelet dials will fail.")
@@ -164,6 +168,19 @@ func main() {
 	// Restore; a value it would refuse must fail the rollout, not the actors.
 	if errs := resources.ValidateHostPort(field.NewPath("default-egress-gateway-address"), *defaultEgressGatewayAddress); len(errs) > 0 {
 		serverboot.Fatal(ctx, "Invalid --default-egress-gateway-address", errs.ToAggregate())
+	}
+	parsedForkMCPHosts, err := controlapi.ParseForkAllowedMCPHosts(*forkAllowedMCPHosts)
+	if err != nil {
+		serverboot.Fatal(ctx, "Invalid --fork-allowed-mcp-hosts", err)
+	}
+	forkEgressCfg := controlapi.ForkEgressConfig{
+		ParentJWTAudiences: *forkParentJWTAudiences,
+		AllowedMCPHosts:    parsedForkMCPHosts,
+		WorkersAIHost:      *forkWorkersAIHost,
+		WorkersAISecretURI: *forkWorkersAISecretURI,
+	}
+	if err := controlapi.ValidateForkEgressConfig(forkEgressCfg); err != nil {
+		serverboot.Fatal(ctx, "Invalid fork egress configuration", err)
 	}
 	if *snapshotLocation != "" {
 		if err := resources.ValidateSnapshotLocation(*snapshotLocation); err != nil {
@@ -329,6 +346,7 @@ func main() {
 		ActorJWTAuthorities:         actorIDJWTAuthorityPool,
 		ActorIDCAs:                  actorIDCAPool,
 		DefaultEgressGatewayAddress: *defaultEgressGatewayAddress,
+		ForkEgress:                  forkEgressCfg,
 		TemplateResyncInterval:      *templateResyncInterval,
 		TemplateReconcilerWorkers:   *templateReconcilerWorkers,
 		IncludeErrorDebugInfo:       config.GetIncludeErrorDebugInfo(),
@@ -457,6 +475,10 @@ func logFlagValues(ctx context.Context) {
 		slog.Duration("drain-delay", *drainDelay),
 		slog.Duration("drain-timeout", *drainTimeout),
 		slog.String("snapshot-location", *snapshotLocation),
+		slog.Any("fork-parent-jwt-audiences", *forkParentJWTAudiences),
+		slog.Any("fork-allowed-mcp-hosts", *forkAllowedMCPHosts),
+		slog.String("fork-workers-ai-host", *forkWorkersAIHost),
+		slog.String("fork-workers-ai-secret-uri", *forkWorkersAISecretURI),
 		slog.Any("preview", *previewFlags),
 	)
 }
