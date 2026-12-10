@@ -179,6 +179,21 @@ func verifySignature(signingInput, sigBytes []byte, pub crypto.PublicKey, algori
 			return errors.New("invalid ES256 signature")
 		}
 		return nil
+	case "ES384":
+		ecdsaPub, ok := pub.(*ecdsa.PublicKey)
+		if !ok || ecdsaPub.Curve != elliptic.P384() {
+			return errors.New("ES384 verification key is not P-384 ECDSA")
+		}
+		if len(sigBytes) != 96 {
+			return errors.New("invalid ES384 signature length")
+		}
+		digest := hashBytes(crypto.SHA384.New(), signingInput)
+		r := new(big.Int).SetBytes(sigBytes[:48])
+		s := new(big.Int).SetBytes(sigBytes[48:])
+		if !ecdsa.Verify(ecdsaPub, digest, r, s) {
+			return errors.New("invalid ES384 signature")
+		}
+		return nil
 	default:
 		return fmt.Errorf("unsupported JWT algorithm %q", algorithm)
 	}
