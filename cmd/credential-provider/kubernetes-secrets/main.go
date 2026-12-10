@@ -41,6 +41,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"go.ate.dev/substrate/api/ateapi/v1"
 	"go.ate.dev/substrate/api/credprovider/v1"
 	"go.ate.dev/substrate/internal/credbundle"
 	"go.ate.dev/substrate/internal/installdefaults"
@@ -61,13 +62,16 @@ var (
 	// The injector is the only caller allowed to fetch secrets. Its identity
 	// names the namespace and ServiceAccount atenet-egress runs as, so a
 	// deployment that relocates or renames substrate must set it.
-	injectorIdentity = pflag.String("injector-identity", installdefaults.EgressSPIFFEID(installdefaults.SystemNamespace), "SPIFFE identity of the credential injector allowed to fetch secrets")
-	nsPolicyFile     = pflag.String("namespace-policy-file", "", "path to the atespace→namespace authorization YAML (required)")
-	logLevel         = pflag.String("log-level", "info", "one of debug, info, warn, error")
-	drainGrace       = pflag.Duration("drain-grace", 5*time.Second, "how long to wait for in-flight RPCs on shutdown before a hard stop")
-	kubeAPIQPS       = pflag.Float32("kube-api-qps", 50, "Sustained queries per second allowed against the Kubernetes API.")
-	kubeAPIBurst     = pflag.Int("kube-api-burst", 100, "Burst queries allowed against the Kubernetes API.")
-	previewFlags     = pflag.StringSlice("preview", nil, "Preview gates to enable.")
+	injectorIdentity   = pflag.String("injector-identity", installdefaults.EgressSPIFFEID(installdefaults.SystemNamespace), "SPIFFE identity of the credential injector allowed to fetch secrets")
+	nsPolicyFile       = pflag.String("namespace-policy-file", "", "path to the atespace→namespace authorization YAML (required)")
+	logLevel           = pflag.String("log-level", "info", "one of debug, info, warn, error")
+	drainGrace         = pflag.Duration("drain-grace", 5*time.Second, "how long to wait for in-flight RPCs on shutdown before a hard stop")
+	kubeAPIQPS         = pflag.Float32("kube-api-qps", 50, "Sustained queries per second allowed against the Kubernetes API.")
+	kubeAPIBurst       = pflag.Int("kube-api-burst", 100, "Burst queries allowed against the Kubernetes API.")
+	ateapiAddress      = pflag.String("ateapi-address", "", "Optional ate-api-server gRPC address (host:port) for resolving a forked child actor's verified parent_actor during cross-atespace secret authorization.")
+	ateapiCAFile       = pflag.String("ateapi-ca-file", "", "CA bundle verifying ate-api-server's serving certificate when --ateapi-address is set.")
+	ateapiClientBundle = pflag.String("ateapi-client-cred-bundle", "", "Client TLS credential bundle presented to ate-api-server when --ateapi-address is set (defaults to --server-cred-bundle).")
+	previewFlags       = pflag.StringSlice("preview", nil, "Preview gates to enable.")
 )
 
 func main() {
@@ -125,6 +129,19 @@ func run(ctx context.Context) error {
 	)
 	reflection.Register(srv)
 	provider := NewServer(client, nsAuth)
+	if *ateapiAddress != "" {
+		bundle := *ateapiClientBundle
+		if bundle == "" {
+			bundle = *serverBundle
+		}
+		ateConn, err := dialATEAPIForForkParents(*ateapiAddress, *ateapiCAFile, bundle)
+		if err != nil {
+			return fmt.Errorf("connecting to ateapi for fork parent resolution: %w", err)
+		}
+		defer ateConn.Close()
+		provider.SetForkParentResolver(newATEAPIForkParentResolver(ateapi.NewControlClient(ateConn)))
+		slog.InfoContext(ctx, "enabled fork parent actor resolution for secret authorization", slog.String("ateapi_address", *ateapiAddress))
+	}
 	credprovider.RegisterCredentialProviderServer(srv, provider)
 
 	lis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listenAddr)

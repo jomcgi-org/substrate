@@ -120,11 +120,21 @@ type Server struct {
 	client kubernetes.Interface
 	// nsAuth restricts which namespaces an atespace may resolve secrets from.
 	nsAuth *NamespaceAuthorizer
+	// parentResolver, when configured, resolves a forked child's verified
+	// parent_actor so cross-atespace MCP secrets remain authorized under the
+	// parent's namespace policy without granting broad cross-namespace access.
+	parentResolver ForkParentResolver
 }
 
 // NewServer builds a Kubernetes credential provider with a default-deny policy.
 func NewServer(client kubernetes.Interface, nsAuth *NamespaceAuthorizer) *Server {
 	return &Server{client: client, nsAuth: nsAuth}
+}
+
+// SetForkParentResolver configures optional fork parent resolution for
+// cross-atespace secret authorization.
+func (s *Server) SetForkParentResolver(r ForkParentResolver) {
+	s.parentResolver = r
 }
 
 // Grants exposes the enforced atespace→namespace policy for /statusz.
@@ -191,6 +201,20 @@ func (s *Server) authorize(ctx context.Context, actorSpiffeID, namespace string)
 		return "", status.Errorf(codes.PermissionDenied, "actor identity is required and must be a valid actor SPIFFE URI: %v", err)
 	}
 	if !s.nsAuth.Allowed(actor.Atespace, namespace) {
+		if s.parentResolver != nil {
+			parentAtespace, ok, err := s.parentResolver.ResolveForkParentAtespace(ctx, actor)
+			if err != nil {
+				slog.WarnContext(ctx, "credential request denied: failed resolving fork parent actor",
+					slog.String("atespace", actor.Atespace), slog.String("actor", actor.Name), slog.Any("err", err))
+			} else if ok && parentAtespace != "" && s.nsAuth.Allowed(parentAtespace, namespace) {
+				slog.InfoContext(ctx, "authorizing fork child secret via verified parent atespace",
+					slog.String("child_atespace", actor.Atespace),
+					slog.String("parent_atespace", parentAtespace),
+					slog.String("namespace", namespace),
+				)
+				return parentAtespace, nil
+			}
+		}
 		slog.WarnContext(ctx, "credential request denied: atespace not permitted for namespace",
 			slog.String("atespace", actor.Atespace), slog.String("namespace", namespace))
 		return "", status.Errorf(codes.PermissionDenied, "atespace %q is not permitted to resolve secrets in namespace %q", actor.Atespace, namespace)
