@@ -780,14 +780,26 @@ func TestParseForkAllowedMCPHostsAndConfig(t *testing.T) {
 		"Factory-Observe.Factory.Svc.Cluster.Local.:8080",
 		"bosun-history.factory.svc.cluster.local",
 		"factory-observe.factory.svc.cluster.local:8080",
+		"browser-mcp.factory-discord.svc:8080",
+		"scotland-mcp.jomcgi.dev:443",
 	})
 	if err != nil {
 		t.Fatalf("ParseForkAllowedMCPHosts(valid): %v", err)
 	}
-	if len(got) != 2 ||
-		got[0] != (ForkAllowedHost{Hostname: "factory-observe.factory.svc.cluster.local", Port: 8080}) ||
-		got[1] != (ForkAllowedHost{Hostname: "bosun-history.factory.svc.cluster.local", Port: 0}) {
-		t.Fatalf("ParseForkAllowedMCPHosts = %+v", got)
+	want := []ForkAllowedHost{
+		{Hostname: "factory-observe.factory.svc.cluster.local", Port: 8080},
+		{Hostname: "bosun-history.factory.svc.cluster.local", Port: 0},
+		{Hostname: "browser-mcp.factory-discord.svc", Port: 8080},
+		{Hostname: "browser-mcp.factory-discord.svc.cluster.local", Port: 8080},
+		{Hostname: "scotland-mcp.jomcgi.dev", Port: 443},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("ParseForkAllowedMCPHosts = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ParseForkAllowedMCPHosts[%d] = %+v, want %+v", i, got[i], want[i])
+		}
 	}
 
 	for _, bad := range []string{"*", "*.example.com", "127.0.0.1:8080", "example.com:0", "example.com:99999", "http://example.com"} {
@@ -807,5 +819,68 @@ func TestParseForkAllowedMCPHostsAndConfig(t *testing.T) {
 		WorkersAISecretURI: "https://not-a-secret-uri",
 	}); err == nil {
 		t.Error("ValidateForkEgressConfig(bad uri) = nil, want error")
+	}
+}
+
+func TestForkAllowedMCPHostsShortSvcMatchesClusterLocal(t *testing.T) {
+	allowed, err := ParseForkAllowedMCPHosts([]string{"factory-observe.factory-discord.svc:8080"})
+	if err != nil {
+		t.Fatalf("ParseForkAllowedMCPHosts: %v", err)
+	}
+	child := &ateapi.Actor{
+		Metadata: &ateapi.ResourceMetadata{Atespace: "code-runner", Name: "child-1", Uid: "11111111-2222-3333-4444-555555555555"},
+	}
+	parentPolicy := &ateapi.EgressPolicy{
+		Metadata: &ateapi.ResourceMetadata{Atespace: "factory-r-homelab", Name: resources.SingletonName, Uid: "22222222-2222-3333-4444-555555555555", Version: 1},
+		Rules: []*ateapi.EgressRule{
+			// Exact cluster.local parent rule on matching port 8080 -> allowed.
+			{Http: &ateapi.HttpRule{
+				Hostnames: []string{"factory-observe.factory-discord.svc.cluster.local"},
+				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+			}},
+			// Short .svc parent rule on matching port 8080 -> allowed.
+			{Http: &ateapi.HttpRule{
+				Hostnames: []string{"factory-observe.factory-discord.svc"},
+				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+			}},
+			// Wrong port -> rejected.
+			{Http: &ateapi.HttpRule{
+				Hostnames: []string{"factory-observe.factory-discord.svc.cluster.local"},
+				Ports:     &ateapi.Ports{Numbers: []int32{9090}},
+			}},
+			// Wrong host -> rejected.
+			{Http: &ateapi.HttpRule{
+				Hostnames: []string{"other-service.factory-discord.svc.cluster.local"},
+				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+			}},
+			// Wrong suffix -> rejected.
+			{Http: &ateapi.HttpRule{
+				Hostnames: []string{"factory-observe.factory-discord.svc.other.local"},
+				Ports:     &ateapi.Ports{Numbers: []int32{8080}},
+			}},
+		},
+	}
+
+	got := filterParentEgressPolicy(child, parentPolicy, ForkEgressConfig{AllowedMCPHosts: allowed})
+	compiled, errs := egresspolicy.Compile(got)
+	if len(errs) > 0 {
+		t.Fatalf("Compile: %v", errs)
+	}
+
+	if !compiled.EvaluateRequest(egresspolicy.Destination{Hostname: "factory-observe.factory-discord.svc.cluster.local", Port: 8080}, false).Allowed {
+		t.Error("expected factory-observe.factory-discord.svc.cluster.local:8080 to be allowed")
+	}
+	if !compiled.EvaluateRequest(egresspolicy.Destination{Hostname: "factory-observe.factory-discord.svc", Port: 8080}, false).Allowed {
+		t.Error("expected factory-observe.factory-discord.svc:8080 to be allowed")
+	}
+	for _, denied := range []egresspolicy.Destination{
+		{Hostname: "factory-observe.factory-discord.svc.cluster.local", Port: 9090},
+		{Hostname: "factory-observe.factory-discord.svc", Port: 9090},
+		{Hostname: "other-service.factory-discord.svc.cluster.local", Port: 8080},
+		{Hostname: "factory-observe.factory-discord.svc.other.local", Port: 8080},
+	} {
+		if compiled.EvaluateRequest(denied, false).Allowed {
+			t.Errorf("unexpectedly allowed %s:%d", denied.Hostname, denied.Port)
+		}
 	}
 }
