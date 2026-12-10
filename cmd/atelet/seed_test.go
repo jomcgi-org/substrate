@@ -646,6 +646,37 @@ func TestSeedProjectsTrustBundleReadOnly(t *testing.T) {
 	if f.builder.builds != 2 {
 		t.Errorf("builder.builds = %d, want 2", f.builder.builds)
 	}
+
+	// Verify /etc/resolv.conf and /etc/hosts are overlaid into the EROFS tar so
+	// forked children resolve DNS through atunnel's DNS relay (169.254.17.1).
+	tarBytes, err := os.ReadFile(f.worker.seeds[0].GetRootfsImagePath())
+	if err != nil {
+		t.Fatalf("read seed rootfs tar: %v", err)
+	}
+	found := map[string]string{}
+	tr2 := tar.NewReader(bytes.NewReader(tarBytes))
+	for {
+		hdr, err := tr2.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("tar.Next(): %v", err)
+		}
+		if hdr.Name == "etc/resolv.conf" || hdr.Name == "etc/hosts" {
+			data, err := io.ReadAll(tr2)
+			if err != nil {
+				t.Fatalf("read %s: %v", hdr.Name, err)
+			}
+			found[hdr.Name] = string(data)
+		}
+	}
+	if got := found["etc/resolv.conf"]; got != "nameserver 169.254.17.1\n" {
+		t.Errorf("etc/resolv.conf = %q, want %q", got, "nameserver 169.254.17.1\n")
+	}
+	if got := found["etc/hosts"]; !strings.Contains(got, "127.0.0.1\tlocalhost") {
+		t.Errorf("etc/hosts = %q, want localhost entry", got)
+	}
 }
 
 // The real mkfs.erofs makes the same image from the same layers. It runs only
