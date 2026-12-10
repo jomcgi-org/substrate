@@ -53,10 +53,19 @@ type ForkAllowedHost struct {
 }
 
 // ParseForkAllowedMCPHosts parses raw "host" or "host:port" entries into
-// normalized ForkAllowedHost values.
+// normalized ForkAllowedHost values. A short Kubernetes Service hostname
+// ending in ".svc" (e.g. "factory-observe.factory-discord.svc:8080") expands
+// to match both "<name>.<ns>.svc" and "<name>.<ns>.svc.cluster.local" with the
+// same port constraint.
 func ParseForkAllowedMCPHosts(raw []string) ([]ForkAllowedHost, error) {
 	var out []ForkAllowedHost
 	seen := make(map[ForkAllowedHost]bool, len(raw))
+	add := func(item ForkAllowedHost) {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
 	for _, entry := range raw {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
@@ -76,10 +85,9 @@ func ParseForkAllowedMCPHosts(raw []string) ([]ForkAllowedHost, error) {
 		if !ok {
 			return nil, fmt.Errorf("invalid fork allowed MCP host %q: must be an exact DNS hostname or host:port", entry)
 		}
-		item := ForkAllowedHost{Hostname: norm, Port: port}
-		if !seen[item] {
-			seen[item] = true
-			out = append(out, item)
+		add(ForkAllowedHost{Hostname: norm, Port: port})
+		if strings.HasSuffix(norm, ".svc") && strings.Count(norm, ".") >= 2 {
+			add(ForkAllowedHost{Hostname: norm + ".cluster.local", Port: port})
 		}
 	}
 	return out, nil
