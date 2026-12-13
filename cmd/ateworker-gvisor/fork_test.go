@@ -276,6 +276,9 @@ func TestForkManagerSeedAndFork(t *testing.T) {
 	if len(s.Tmpfs) != 1 || s.Tmpfs[0].Path != "/tmp" || s.Tmpfs[0].SizeBytes != 512<<20 {
 		t.Errorf("seed tmpfs = %+v, want /tmp at half the memory", s.Tmpfs)
 	}
+	if s.RootOverlaySizeBytes != 0 {
+		t.Errorf("seed root_overlay_size_bytes = %d, want 0 when unset", s.RootOverlaySizeBytes)
+	}
 	if s.CPUs != 2 || s.Workers != 1 {
 		t.Errorf("seed has %d cpus and %d workers, want 2 and 1", s.CPUs, s.Workers)
 	}
@@ -569,6 +572,21 @@ func TestForkManagerSeedRefusals(t *testing.T) {
 		{"no process", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
 			r.Spec.Containers[0].ContainerSpec.Args = nil
 		}, codes.InvalidArgument},
+		{"root overlay non-integer", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
+			r.Spec.Containers[0].ContainerSpec.Env = append(r.Spec.Containers[0].ContainerSpec.Env, "ATE_FORK_ROOT_OVERLAY_BYTES=2Gi")
+		}, codes.InvalidArgument},
+		{"root overlay zero", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
+			r.Spec.Containers[0].ContainerSpec.Env = append(r.Spec.Containers[0].ContainerSpec.Env, "ATE_FORK_ROOT_OVERLAY_BYTES=0")
+		}, codes.InvalidArgument},
+		{"root overlay negative", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
+			r.Spec.Containers[0].ContainerSpec.Env = append(r.Spec.Containers[0].ContainerSpec.Env, "ATE_FORK_ROOT_OVERLAY_BYTES=-1")
+		}, codes.InvalidArgument},
+		{"root overlay below min", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
+			r.Spec.Containers[0].ContainerSpec.Env = append(r.Spec.Containers[0].ContainerSpec.Env, fmt.Sprintf("ATE_FORK_ROOT_OVERLAY_BYTES=%d", forkd.MinRootOverlaySizeBytes-1))
+		}, codes.InvalidArgument},
+		{"root overlay above max", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
+			r.Spec.Containers[0].ContainerSpec.Env = append(r.Spec.Containers[0].ContainerSpec.Env, fmt.Sprintf("ATE_FORK_ROOT_OVERLAY_BYTES=%d", forkd.MaxRootOverlaySizeBytes+1))
+		}, codes.InvalidArgument},
 		{"forkd refuses the image", func(f *forkFixture, _ *ateworkerpb.SeedWorkloadRequest) {
 			f.fake.SeedErr = &forkd.Error{Code: forkd.CodePermissionDenied, Message: "digest mismatch"}
 		}, codes.PermissionDenied},
@@ -805,5 +823,39 @@ func TestForkContainerMountsAllowOnlySystemInfo(t *testing.T) {
 		if err := checkForkContainerMounts(ctr); apierror.Code(err) != codes.InvalidArgument {
 			t.Errorf("checkForkContainerMounts(%s) = %v, want InvalidArgument", name, err)
 		}
+	}
+}
+
+func TestForkManagerSeedRootOverlayBytes(t *testing.T) {
+	tests := []struct {
+		name string
+		env  []string
+		want uint64
+	}{
+		{name: "unset", env: []string{"MODE=fast"}, want: 0},
+		{name: "empty", env: []string{"MODE=fast", "ATE_FORK_ROOT_OVERLAY_BYTES="}, want: 0},
+		{name: "min", env: []string{fmt.Sprintf("ATE_FORK_ROOT_OVERLAY_BYTES=%d", forkd.MinRootOverlaySizeBytes)}, want: forkd.MinRootOverlaySizeBytes},
+		{name: "2GiB", env: []string{"MODE=fast", fmt.Sprintf("ATE_FORK_ROOT_OVERLAY_BYTES=%d", 2<<30)}, want: 2 << 30},
+		{name: "max", env: []string{fmt.Sprintf("ATE_FORK_ROOT_OVERLAY_BYTES=%d", forkd.MaxRootOverlaySizeBytes)}, want: forkd.MaxRootOverlaySizeBytes},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newForkFixture(t)
+			req := f.seedRequest()
+			req.Spec.Containers[0].ContainerSpec.Env = tt.env
+			if err := f.m.seed(t.Context(), req, forkTestEpoch); err != nil {
+				t.Fatalf("seed() = %v", err)
+			}
+			seeds := f.fake.SeedRequests()
+			if len(seeds) != 1 {
+				t.Fatalf("forkd saw %d seed requests, want 1", len(seeds))
+			}
+			if got := seeds[0].RootOverlaySizeBytes; got != tt.want {
+				t.Errorf("RootOverlaySizeBytes = %d, want %d", got, tt.want)
+			}
+			if len(seeds[0].Tmpfs) != 1 || seeds[0].Tmpfs[0].Path != "/tmp" {
+				t.Errorf("Tmpfs = %+v, want /tmp preserved", seeds[0].Tmpfs)
+			}
+		})
 	}
 }

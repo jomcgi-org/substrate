@@ -34,6 +34,12 @@ const ProtocolVersion = 2
 // MaxFrameBytes bounds one message.
 const MaxFrameBytes = 1 << 20
 
+// Bounds for SeedRequest.RootOverlaySizeBytes when non-zero.
+const (
+	MinRootOverlaySizeBytes uint64 = 64 << 20 // 64 MiB
+	MaxRootOverlaySizeBytes uint64 = 32 << 30 // 32 GiB
+)
+
 // Operations.
 const (
 	OpHello  = "hello"
@@ -114,13 +120,14 @@ type SeedRequest struct {
 	Image       string `json:"image"`
 	ImageSHA256 string `json:"image_sha256"`
 
-	Args             []string `json:"args"`
-	Env              []string `json:"env,omitempty"`
-	Cwd              string   `json:"cwd,omitempty"`
-	UID              uint32   `json:"uid,omitempty"`
-	GID              uint32   `json:"gid,omitempty"`
-	DropCapabilities bool     `json:"drop_capabilities,omitempty"`
-	Tmpfs            []Tmpfs  `json:"tmpfs,omitempty"`
+	Args                 []string `json:"args"`
+	Env                  []string `json:"env,omitempty"`
+	Cwd                  string   `json:"cwd,omitempty"`
+	UID                  uint32   `json:"uid,omitempty"`
+	GID                  uint32   `json:"gid,omitempty"`
+	DropCapabilities     bool     `json:"drop_capabilities,omitempty"`
+	Tmpfs                []Tmpfs  `json:"tmpfs,omitempty"`
+	RootOverlaySizeBytes uint64   `json:"root_overlay_size_bytes,omitempty"`
 
 	// Cgroup limits the seed's processes. MemoryMax is required.
 	Cgroup *Cgroup `json:"cgroup,omitempty"`

@@ -26,6 +26,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -67,6 +69,7 @@ const (
 	forkdDeleteTimeout = 30 * time.Second
 	forkdCgroupName    = "forkd"
 	forkdBinaryRel     = "gvisor-bin/forkd"
+	forkRootOverlayEnv = "ATE_FORK_ROOT_OVERLAY_BYTES"
 )
 
 // defaultForkdWaitRetry is how long a child's watcher waits before it asks forkd
@@ -291,6 +294,10 @@ func (m *forkManager) seed(ctx context.Context, req *ateworkerpb.SeedWorkloadReq
 	if len(ctr.GetArgs()) == 0 {
 		return apierror.InvalidArgument("spec: the seed has no process to run")
 	}
+	overlayBytes, err := parseRootOverlayBytes(ctr.GetEnv())
+	if err != nil {
+		return err
+	}
 
 	m.mu.Lock()
 	if m.atespace != "" && m.atespace != req.GetAtespace() {
@@ -314,16 +321,17 @@ func (m *forkManager) seed(ctx context.Context, req *ateworkerpb.SeedWorkloadReq
 		return apierror.InvalidArgument("resources: a seed needs a memory limit, which caps its cgroup")
 	}
 	seedReq := &forkd.SeedRequest{
-		SeedID:           req.GetActorUid(),
-		Image:            req.GetRootfsImagePath(),
-		ImageSHA256:      req.GetRootfsSha256(),
-		Args:             ctr.GetArgs(),
-		Env:              ctr.GetEnv(),
-		Cwd:              ctr.GetCwd(),
-		UID:              ctr.GetUser().GetUid(),
-		GID:              ctr.GetUser().GetGid(),
-		DropCapabilities: true,
-		Tmpfs:            []forkd.Tmpfs{{Path: "/tmp", SizeBytes: uint64(max(memory/2, 0))}},
+		SeedID:               req.GetActorUid(),
+		Image:                req.GetRootfsImagePath(),
+		ImageSHA256:          req.GetRootfsSha256(),
+		Args:                 ctr.GetArgs(),
+		Env:                  ctr.GetEnv(),
+		Cwd:                  ctr.GetCwd(),
+		UID:                  ctr.GetUser().GetUid(),
+		GID:                  ctr.GetUser().GetGid(),
+		DropCapabilities:     true,
+		Tmpfs:                []forkd.Tmpfs{{Path: "/tmp", SizeBytes: uint64(max(memory/2, 0))}},
+		RootOverlaySizeBytes: overlayBytes,
 		// The seed holds the pages that its children share, so seed_resources is
 		// the cap of the cgroup the seed runs in. The guest sees it as its memory.
 		Cgroup:  &forkd.Cgroup{MemoryMax: memory},
@@ -354,6 +362,34 @@ func (m *forkManager) seed(ctx context.Context, req *ateworkerpb.SeedWorkloadReq
 	m.seeds[req.GetActorUid()] = entry
 	m.mu.Unlock()
 	return nil
+}
+
+// parseRootOverlayBytes parses the optional ATE_FORK_ROOT_OVERLAY_BYTES env
+// entry from a seed container's environment. Empty or unset returns 0
+// (read-only EROFS rootfs). Any non-empty value must be an unsigned integer in
+// [forkd.MinRootOverlaySizeBytes, forkd.MaxRootOverlaySizeBytes].
+func parseRootOverlayBytes(env []string) (uint64, error) {
+	var size uint64
+	prefix := forkRootOverlayEnv + "="
+	for _, entry := range env {
+		val, ok := strings.CutPrefix(entry, prefix)
+		if !ok {
+			continue
+		}
+		if val == "" {
+			size = 0
+			continue
+		}
+		n, err := strconv.ParseUint(val, 10, 64)
+		if err != nil {
+			return 0, apierror.InvalidArgument("env %s=%q: must be an integer byte count between %d and %d", forkRootOverlayEnv, val, forkd.MinRootOverlaySizeBytes, forkd.MaxRootOverlaySizeBytes)
+		}
+		if n < forkd.MinRootOverlaySizeBytes || n > forkd.MaxRootOverlaySizeBytes {
+			return 0, apierror.InvalidArgument("env %s=%d: must be between %d and %d bytes", forkRootOverlayEnv, n, forkd.MinRootOverlaySizeBytes, forkd.MaxRootOverlaySizeBytes)
+		}
+		size = n
+	}
+	return size, nil
 }
 
 func seedAttribution(req *ateworkerpb.SeedWorkloadRequest) resources.ActorAttribution {
