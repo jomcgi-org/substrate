@@ -587,6 +587,9 @@ func TestForkManagerSeedRefusals(t *testing.T) {
 		{"root overlay above max", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
 			r.Spec.Containers[0].ContainerSpec.Env = append(r.Spec.Containers[0].ContainerSpec.Env, fmt.Sprintf("ATE_FORK_ROOT_OVERLAY_BYTES=%d", forkd.MaxRootOverlaySizeBytes+1))
 		}, codes.InvalidArgument},
+		{"allow loopback invalid", func(_ *forkFixture, r *ateworkerpb.SeedWorkloadRequest) {
+			r.Spec.Containers[0].ContainerSpec.Env = append(r.Spec.Containers[0].ContainerSpec.Env, "ATE_FORK_ALLOW_LOOPBACK=yes")
+		}, codes.InvalidArgument},
 		{"forkd refuses the image", func(f *forkFixture, _ *ateworkerpb.SeedWorkloadRequest) {
 			f.fake.SeedErr = &forkd.Error{Code: forkd.CodePermissionDenied, Message: "digest mismatch"}
 		}, codes.PermissionDenied},
@@ -855,6 +858,38 @@ func TestForkManagerSeedRootOverlayBytes(t *testing.T) {
 			}
 			if len(seeds[0].Tmpfs) != 1 || seeds[0].Tmpfs[0].Path != "/tmp" {
 				t.Errorf("Tmpfs = %+v, want /tmp preserved", seeds[0].Tmpfs)
+			}
+		})
+	}
+}
+
+func TestForkManagerSeedAllowLoopback(t *testing.T) {
+	tests := []struct {
+		name string
+		env  []string
+		want bool
+	}{
+		{name: "unset", env: []string{"MODE=fast"}, want: false},
+		{name: "empty", env: []string{"ATE_FORK_ALLOW_LOOPBACK="}, want: false},
+		{name: "zero", env: []string{"ATE_FORK_ALLOW_LOOPBACK=0"}, want: false},
+		{name: "false", env: []string{"ATE_FORK_ALLOW_LOOPBACK=false"}, want: false},
+		{name: "one", env: []string{"MODE=fast", "ATE_FORK_ALLOW_LOOPBACK=1"}, want: true},
+		{name: "true", env: []string{"ATE_FORK_ALLOW_LOOPBACK=true"}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newForkFixture(t)
+			req := f.seedRequest()
+			req.Spec.Containers[0].ContainerSpec.Env = tt.env
+			if err := f.m.seed(t.Context(), req, forkTestEpoch); err != nil {
+				t.Fatalf("seed() = %v", err)
+			}
+			seeds := f.fake.SeedRequests()
+			if len(seeds) != 1 {
+				t.Fatalf("forkd saw %d seed requests, want 1", len(seeds))
+			}
+			if got := seeds[0].AllowLoopbackSockets; got != tt.want {
+				t.Errorf("AllowLoopbackSockets = %v, want %v", got, tt.want)
 			}
 		})
 	}

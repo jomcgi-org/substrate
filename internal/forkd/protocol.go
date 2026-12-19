@@ -128,6 +128,7 @@ type SeedRequest struct {
 	DropCapabilities     bool     `json:"drop_capabilities,omitempty"`
 	Tmpfs                []Tmpfs  `json:"tmpfs,omitempty"`
 	RootOverlaySizeBytes uint64   `json:"root_overlay_size_bytes,omitempty"`
+	AllowLoopbackSockets bool     `json:"allow_loopback_sockets,omitempty"`
 
 	// Cgroup limits the seed's processes. MemoryMax is required.
 	Cgroup *Cgroup `json:"cgroup,omitempty"`

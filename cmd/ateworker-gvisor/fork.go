@@ -68,8 +68,9 @@ const (
 	forkdForkTimeout   = 30 * time.Second
 	forkdDeleteTimeout = 30 * time.Second
 	forkdCgroupName    = "forkd"
-	forkdBinaryRel     = "gvisor-bin/forkd"
-	forkRootOverlayEnv = "ATE_FORK_ROOT_OVERLAY_BYTES"
+	forkdBinaryRel       = "gvisor-bin/forkd"
+	forkRootOverlayEnv   = "ATE_FORK_ROOT_OVERLAY_BYTES"
+	forkAllowLoopbackEnv = "ATE_FORK_ALLOW_LOOPBACK"
 )
 
 // defaultForkdWaitRetry is how long a child's watcher waits before it asks forkd
@@ -298,6 +299,10 @@ func (m *forkManager) seed(ctx context.Context, req *ateworkerpb.SeedWorkloadReq
 	if err != nil {
 		return err
 	}
+	allowLoopback, err := parseAllowLoopback(ctr.GetEnv())
+	if err != nil {
+		return err
+	}
 
 	m.mu.Lock()
 	if m.atespace != "" && m.atespace != req.GetAtespace() {
@@ -332,6 +337,7 @@ func (m *forkManager) seed(ctx context.Context, req *ateworkerpb.SeedWorkloadReq
 		DropCapabilities:     true,
 		Tmpfs:                []forkd.Tmpfs{{Path: "/tmp", SizeBytes: uint64(max(memory/2, 0))}},
 		RootOverlaySizeBytes: overlayBytes,
+		AllowLoopbackSockets: allowLoopback,
 		// The seed holds the pages that its children share, so seed_resources is
 		// the cap of the cgroup the seed runs in. The guest sees it as its memory.
 		Cgroup:  &forkd.Cgroup{MemoryMax: memory},
@@ -390,6 +396,30 @@ func parseRootOverlayBytes(env []string) (uint64, error) {
 		size = n
 	}
 	return size, nil
+}
+
+// parseAllowLoopback parses the optional ATE_FORK_ALLOW_LOOPBACK env entry
+// from a seed container's environment. Unset, empty, "0", or "false" returns
+// false (default AF_UNIX-only template). "1" or "true" enables explicit
+// loopback sockets (127.0.0.0/8, ::1) before checkpoint.
+func parseAllowLoopback(env []string) (bool, error) {
+	var allow bool
+	prefix := forkAllowLoopbackEnv + "="
+	for _, entry := range env {
+		val, ok := strings.CutPrefix(entry, prefix)
+		if !ok {
+			continue
+		}
+		switch val {
+		case "", "0", "false":
+			allow = false
+		case "1", "true":
+			allow = true
+		default:
+			return false, apierror.InvalidArgument("env %s=%q: must be 0, 1, false, or true", forkAllowLoopbackEnv, val)
+		}
+	}
+	return allow, nil
 }
 
 func seedAttribution(req *ateworkerpb.SeedWorkloadRequest) resources.ActorAttribution {
