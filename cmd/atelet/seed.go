@@ -251,6 +251,10 @@ func (s *Atelet) Seed(ctx context.Context, req *ateletpb.SeedRequest) (resp *ate
 	defer func() {
 		if err != nil {
 			undo()
+			if rmErr := actordirs.RemoveActorDirs(actorUID); rmErr != nil {
+				slog.WarnContext(ctx, "Failed to clean up actor directories after failed Seed",
+					slog.String("actor_uid", actorUID), slog.Any("err", rmErr))
+			}
 		}
 	}()
 

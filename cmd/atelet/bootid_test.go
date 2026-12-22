@@ -89,6 +89,8 @@ func TestClearCachesAfterReboot(t *testing.T) {
 				filepath.Join(imageCache, "version"),
 				filepath.Join(assetCache, "entries", "k1", "data"),
 				filepath.Join(actors, "a1", "bundles", "c1", "overlay.json"),
+				filepath.Join(actors, "a1", "seed-rootfs", "rootfs.erofs"),
+				filepath.Join(actors, "a1", "seed.json"),
 				filepath.Join(workers, "w1", "default-runtime", "sha256-x", "runsc"),
 			}
 			kept := []string{

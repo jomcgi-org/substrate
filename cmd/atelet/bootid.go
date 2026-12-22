@@ -74,6 +74,12 @@ func clearCachesAfterReboot(bootID, markerPath, actorsDir, workersDir string, ca
 	if err := removeChildren(actorsDir, "bundles"); err != nil {
 		return false, err
 	}
+	if err := removeChildren(actorsDir, "seed-rootfs"); err != nil {
+		return false, err
+	}
+	if err := removeChildren(actorsDir, "seed.json"); err != nil {
+		return false, err
+	}
 	if err := removeChildren(workersDir, defaultRuntimeDirsName); err != nil {
 		return false, err
 	}
