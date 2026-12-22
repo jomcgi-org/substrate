@@ -501,6 +501,23 @@ func TestForkWorkerFailure(t *testing.T) {
 	}
 }
 
+func TestSeedWorkerFailureCleansUp(t *testing.T) {
+	f := newSeedFixture(t)
+	f.worker.failed = status.Error(codes.Internal, "seed boot failed")
+	if _, err := f.s.Seed(t.Context(), f.seedRequest(t)); err == nil {
+		t.Fatal("Seed() succeeded though the worker failed")
+	}
+	if _, err := os.Stat(ateletpath.ActorPath(seedUID)); !os.IsNotExist(err) {
+		t.Errorf("failed Seed() left actor dir behind: %v", err)
+	}
+	if _, err := os.Stat(ateletpath.SeedRootfsDir(seedUID)); !os.IsNotExist(err) {
+		t.Errorf("failed Seed() left seed-rootfs behind: %v", err)
+	}
+	if _, err := os.Stat(ateletpath.SeedRecordFile(seedUID)); !os.IsNotExist(err) {
+		t.Errorf("failed Seed() left seed.json behind: %v", err)
+	}
+}
+
 func TestDropSeed(t *testing.T) {
 	f := newSeedFixture(t)
 	if _, err := f.s.Seed(t.Context(), f.seedRequest(t)); err != nil {

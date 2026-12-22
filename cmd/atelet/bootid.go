@@ -45,10 +45,10 @@ func localSnapshotBootCheck(bootID string) func(actorUID, snapshotUUID string) b
 }
 
 // clearCachesAfterReboot empties each of cacheDirs, and removes every actor's
-// OCI bundle dir and every worker pod's default-runtime dir, when the node
-// has rebooted since atelet last started. Then it records bootID at
-// markerPath, and at legacyMarkerPath for rollbacks. It reports whether it
-// cleared anything.
+// OCI bundle dir, every seed's root filesystem image and record, and every
+// worker pod's default-runtime dir, when the node has rebooted since atelet
+// last started. Then it records bootID at markerPath, and at legacyMarkerPath
+// for rollbacks. It reports whether it cleared anything.
 //
 // Cache writes aren't synced, so an unclean reboot can leave cache entries
 // and bundle specs empty or truncated. The bundle and default-runtime dirs
@@ -98,8 +98,9 @@ func readCacheBootID(path string) (string, bool, error) {
 	return strings.TrimSpace(string(b)), true, nil
 }
 
-// clearNodeCaches empties cacheDirs and removes every actor's bundle dir and
-// every worker's default-runtime dir.
+// clearNodeCaches empties cacheDirs and removes every actor's bundle dir, every
+// seed's root filesystem image and record, and every worker's default-runtime
+// dir.
 func clearNodeCaches(actorsDir, workersDir string, cacheDirs []string) error {
 	for _, dir := range cacheDirs {
 		if err := removeChildren(dir, ""); err != nil {
@@ -107,6 +108,12 @@ func clearNodeCaches(actorsDir, workersDir string, cacheDirs []string) error {
 		}
 	}
 	if err := removeChildren(actorsDir, "bundles"); err != nil {
+		return err
+	}
+	if err := removeChildren(actorsDir, "seed-rootfs"); err != nil {
+		return err
+	}
+	if err := removeChildren(actorsDir, "seed.json"); err != nil {
 		return err
 	}
 	return removeChildren(workersDir, defaultRuntimeDirsName)

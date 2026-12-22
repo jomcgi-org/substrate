@@ -248,12 +248,16 @@ func (s *Atelet) Seed(ctx context.Context, req *ateletpb.SeedRequest) (resp *ate
 	if err != nil {
 		return nil, err
 	}
-	workerCalled := false
 	defer func() {
-		// A failed SeedWorkload can return before the worker has deleted the
-		// sandbox it started with these binaries, so they stay until DropSeed.
-		if err != nil && !workerCalled {
+		// Unlike Run, this also applies after the worker was called: the worker
+		// runs forkd from its own copy of the binaries, and an open rootfs image
+		// outlives its name.
+		if err != nil {
 			undo()
+			if rmErr := actordirs.RemoveActorDirs(actorUID); rmErr != nil {
+				slog.WarnContext(ctx, "Failed to clean up actor directories after failed Seed",
+					slog.String("actor_uid", actorUID), slog.Any("err", rmErr))
+			}
 		}
 	}()
 
@@ -298,7 +302,6 @@ func (s *Atelet) Seed(ctx context.Context, req *ateletpb.SeedRequest) (resp *ate
 	if err != nil {
 		return nil, apierror.InvalidArgument("invalid workload spec: %v", err)
 	}
-	workerCalled = true
 	workerResp, err := client.SeedWorkload(ctx, &ateworkerpb.SeedWorkloadRequest{
 		Atespace:              req.GetAtespace(),
 		ActorName:             req.GetActorName(),

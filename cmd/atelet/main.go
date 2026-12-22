@@ -276,6 +276,9 @@ func main() {
 	if err := validateSnapshotCacheFlags(); err != nil {
 		serverboot.Fatal(ctx, "Invalid snapshot cache flags", err)
 	}
+	if err := validateSeedGCFlags(); err != nil {
+		serverboot.Fatal(ctx, "Invalid seed GC flags", err)
+	}
 	bootID, err := bootid.Read(bootid.Path)
 	if err != nil {
 		serverboot.Fatal(ctx, "Failed to read the node's boot ID", err)
@@ -465,6 +468,7 @@ func main() {
 	}
 	store.s = wmService
 	snapshots.Start()
+	go newSeedGC(wmService, *seedGCPeriod, *seedGCMinAge).Run(ctx)
 	go systemInfoVolumes.run(ctx)
 
 	herderCaller, err := spiffeid.FromString(*herderAllowedSPIFFEID)
