@@ -25,12 +25,14 @@ import (
 	"github.com/google/nftables/expr"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
+
+	"go.ate.dev/substrate/internal/actorip"
 )
 
 const (
 	ActorVethName        = "eth0"
-	ActorVethGateway     = "169.254.17.1"
-	ActorVethIP          = "169.254.17.2"
+	ActorVethGateway     = actorip.Gateway
+	ActorVethIP          = actorip.Actor
 	ActorVethIPv6Gateway = "fd00:169:254::1"
 	ActorVethIPv6        = "fd00:169:254::2"
 

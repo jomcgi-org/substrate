@@ -140,7 +140,7 @@ func stageForkdBins(root, runscPath string) (*stagedForkdBins, error) {
 	if err != nil {
 		return nil, apierror.Internal("forkd binaries: %v", err)
 	}
-	defer os.RemoveAll(tmp) // nothing is left of it once it is renamed
+	defer func() { _ = os.RemoveAll(tmp) }() // nothing is left of it once it is renamed
 	if err := os.Chmod(tmp, 0o755); err != nil {
 		return nil, apierror.Internal("forkd binaries: %v", err)
 	}

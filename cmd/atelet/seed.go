@@ -29,8 +29,8 @@ import (
 	"go.ate.dev/substrate/cmd/atelet/internal/ateletpath"
 	"go.ate.dev/substrate/cmd/atelet/internal/atomicfile"
 	"go.ate.dev/substrate/cmd/atelet/internal/trustbundle"
+	"go.ate.dev/substrate/internal/actorip"
 	"go.ate.dev/substrate/internal/apierror"
-	"go.ate.dev/substrate/internal/ateworker/actornet"
 	"go.ate.dev/substrate/internal/imagecache"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/proto/ateletpb"
@@ -156,7 +156,7 @@ func collectSeedTrustBundleFiles(spec *ateletpb.WorkloadSpec, bundles *trustbund
 
 // addSeedEtcOverlay populates /etc/resolv.conf and /etc/hosts in the seed's
 // read-only EROFS image so forked children with FORK_EGRESS_GATEWAY resolve
-// hostnames through atunnel's per-actor DNS relay on ActorVethGateway.
+// hostnames through atunnel's per-actor DNS relay on actorip.Gateway.
 // Children without an egress gateway have no egress rules, so the relay
 // answers NXDOMAIN and preserves fail-closed isolation.
 func addSeedEtcOverlay(overlay map[string][]byte) map[string][]byte {
@@ -164,10 +164,10 @@ func addSeedEtcOverlay(overlay map[string][]byte) map[string][]byte {
 		overlay = map[string][]byte{}
 	}
 	if _, exists := overlay["etc/resolv.conf"]; !exists {
-		overlay["etc/resolv.conf"] = []byte("nameserver " + actornet.ActorVethGateway + "\n")
+		overlay["etc/resolv.conf"] = []byte("nameserver " + actorip.Gateway + "\n")
 	}
 	if _, exists := overlay["etc/hosts"]; !exists {
-		overlay["etc/hosts"] = actornet.SandboxHosts("sandbox", actornet.ActorVethIP)
+		overlay["etc/hosts"] = actorip.Hosts("sandbox", actorip.Actor)
 	}
 	return overlay
 }

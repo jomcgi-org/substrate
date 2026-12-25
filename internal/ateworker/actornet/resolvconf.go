@@ -21,6 +21,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"go.ate.dev/substrate/internal/actorip"
 )
 
 // SandboxResolvConf replaces the pod's nameservers with nameserver, the
@@ -44,10 +46,7 @@ func SandboxResolvConf(nameserver string, podResolvConf []byte) []byte {
 // SandboxHosts maps localhost to loopback and hostname to ip, the way a
 // container runtime fills in /etc/hosts.
 func SandboxHosts(hostname, ip string) []byte {
-	return []byte("# Agent Substrate-managed hosts file.\n" +
-		"127.0.0.1\tlocalhost\n" +
-		"::1\tlocalhost ip6-localhost ip6-loopback\n" +
-		ip + "\t" + hostname + "\n")
+	return actorip.Hosts(hostname, ip)
 }
 
 // WriteRootfsResolvConf installs content at /etc/resolv.conf inside rootfs.
