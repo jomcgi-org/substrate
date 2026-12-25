@@ -81,15 +81,16 @@ type EvictStats struct {
 	// reported in the returned error) is excluded; its bytes sit in a .rm-*
 	// dir until SweepDebris. In a dry run this is the would-free estimate.
 	FreedBytes int64
-	// SkippedLinked counts entries some consumer still hard-links. They are
-	// never evicted: retiring one frees nothing while the link lasts, and
-	// would only make the next caller download a second copy beside it.
+	// SkippedLinked counts entries some consumer still hard-links, and the
+	// entries that share a group with one. They are never evicted: retiring
+	// one frees nothing while the link lasts, and would only make the next
+	// caller download a second copy beside it.
 	SkippedLinked int
 	// SkippedYoung counts entries vetoed by the store's min age.
 	SkippedYoung int
 	// SkippedBusy counts entries vetoed at retire time: a hit or a fresh
-	// fetch moved their last-use clock, or a consumer linked them, after
-	// the pass listed them.
+	// fetch moved their last-use clock, or a consumer linked them or an
+	// entry of their group, after the pass listed them.
 	SkippedBusy int
 }
 
@@ -99,13 +100,18 @@ type evictCandidate struct {
 	dir    string // entry dir name (the key hash)
 	mtime  time.Time
 	size   int64 // allocated bytes (see sparsefile.AllocatedBytes), not logical length
-	linked bool  // data is a regular file some consumer still hard-links
+	linked bool  // some consumer still hard-links the data, or that of an entry in the group
+	group  string
+	// siblings are the dirs of every listed entry in group, this one
+	// included. Nil without a group.
+	siblings []string
 }
 
 // EvictUnused frees cache space until targetBytes are reclaimed or no
 // eligible entries remain, least-recently-used first. Only entries no
 // consumer links are eligible: a hard link is how a consumer declares an
 // entry in use, and evicting one would free nothing while the link lasts.
+// A link to one entry protects its whole group (see Key.WithGroup).
 // Entries younger than the store's min age are skipped too, and a hit or
 // fetch racing the pass vetoes its entry at retire time. Eviction therefore
 // never takes anything a caller holds; it only ever costs the next caller a
@@ -234,7 +240,8 @@ func (s *Store) removeRetiredLeftovers() error {
 // wrong eviction. Entries that vanish mid-listing are skipped silently; any
 // other per-entry failure is reported in the joined error alongside the
 // candidates that did list, so a broken cache (permissions, I/O) never
-// masquerades as an empty one.
+// masquerades as an empty one. An unreadable meta.json is no failure: the
+// entry lists without a group.
 func (s *Store) listCandidates(ctx context.Context) ([]evictCandidate, error) {
 	children, err := os.ReadDir(s.entriesDir())
 	if err != nil {
@@ -264,14 +271,39 @@ func (s *Store) listCandidates(ctx context.Context) ([]evictCandidate, error) {
 			}
 			continue
 		}
+		meta, _ := readEntryMeta(entryDir) // the zero meta has no group
 		candidates = append(candidates, evictCandidate{
 			dir:    child.Name(),
 			mtime:  fi.ModTime(),
 			size:   size,
 			linked: linked,
+			group:  meta.Group,
 		})
 	}
+	linkGroups(candidates)
 	return candidates, errors.Join(errs...)
+}
+
+// linkGroups gives every candidate in a group its siblings, and marks them
+// all linked if any of them is.
+func linkGroups(candidates []evictCandidate) {
+	siblings := map[string][]string{}
+	linked := map[string]bool{}
+	for _, c := range candidates {
+		if c.group == "" {
+			continue
+		}
+		siblings[c.group] = append(siblings[c.group], c.dir)
+		linked[c.group] = linked[c.group] || c.linked
+	}
+	for i := range candidates {
+		c := &candidates[i]
+		if c.group == "" {
+			continue
+		}
+		c.siblings = siblings[c.group]
+		c.linked = linked[c.group]
+	}
 }
 
 // sizeEntry sums an entry's regular files' allocated bytes and reports
@@ -317,8 +349,15 @@ func (s *Store) sizeEntry(entryDir string) (size int64, linked bool, err error) 
 // it retired. It runs inside the key's singleflight (joining any in-flight
 // fetch rather than racing it) and takes hitMu exclusively for the final
 // re-check and rename, so a hit cannot be served from an entry mid-retire.
-// A moved last-use clock, or a link gained since the listing, is a veto,
-// not an error.
+// A moved last-use clock, or a link gained since the listing by the entry or
+// a sibling, is a veto, not an error.
+//
+// The sibling check needs only hitMu, not the siblings' flights: every link
+// the store hands out is made under the shared hitMu, so none can appear
+// between the check and the rename. Taking a sibling's flight here could
+// deadlock, or wait out its download. A sibling published since the listing
+// is not checked. The caller that fetched it then either hit c, which moved
+// c's clock, or misses c after the rename and fetches it again.
 func (s *Store) retireEntry(c evictCandidate) (string, bool, error) {
 	var rmPath string
 	var retired bool
@@ -345,6 +384,17 @@ func (s *Store) retireEntry(c evictCandidate) (string, bool, error) {
 			return nil, err
 		} else if linked {
 			return nil, nil // linked since the listing: veto
+		}
+		for _, sibling := range c.siblings {
+			if sibling == c.dir {
+				continue
+			}
+			// One retired earlier in this pass has no files, so no links.
+			if _, linked, err := s.sizeEntry(filepath.Join(s.entriesDir(), sibling)); err != nil {
+				return nil, fmt.Errorf("while checking sibling %s: %w", sibling, err)
+			} else if linked {
+				return nil, nil // a sibling was linked since the listing: veto
+			}
 		}
 		// Unique suffix: a crashed pass may have left .rm-<dir>-* behind and
 		// the key may have been refetched and retired again before a sweep.

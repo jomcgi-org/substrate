@@ -95,6 +95,12 @@ func (s *Store) getTo(ctx context.Context, key Key, dst string, fetch fetchFunc,
 			return err
 		}
 		if served {
+			if err := s.adoptGroup(key); err != nil {
+				// The caller has its file; only the entry's eviction is
+				// affected, and the next hit tries again.
+				slog.WarnContext(ctx, "filecache: could not record the entry's group",
+					slog.String("key", key.String()), slog.Any("err", err))
+			}
 			slog.InfoContext(ctx, "filecache: hit",
 				slog.String("key", key.String()),
 				slog.String("dst", dst),

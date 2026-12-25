@@ -137,11 +137,13 @@ const (
 // links. Once the restore's page loading is done it drops the memory and
 // filesystem images from the page cache and unlinks them from its restore
 // dir, keeping only the small descriptors linked, so the actor's cgroup is
-// charged for its guest memory alone, as for any restore, and a link
-// protects an image's entry through the restore and the min age, not for
-// the actor's life: an entry evicted later is still read to the end by the
-// descriptors runsc holds open, and the next restore of the snapshot reads
-// the images from local disk. ateworker-microvm gets private copies. Not because a link would
+// charged for its guest memory alone, as for any restore. runsc still holds
+// the images open, so evicting their entries would free no disk and make the
+// next restore download a second copy. The fscheckpoint.pb descriptors stay
+// linked for the actor's life, and the files of a snapshot are one cache
+// group, so those links keep the images' entries too.
+//
+// ateworker-microvm gets private copies. Not because a link would
 // corrupt the cache: it replaces config.json by rename, and its delta
 // merge copies instead of writing in place when the memory file's inode
 // is shared. Because a link would cost more than it saves: an on-demand
@@ -262,7 +264,9 @@ func (s *Atelet) fetchSnapshotFile(ctx context.Context, actor actorRef, snapshot
 	if err != nil {
 		return fmt.Errorf("while addressing snapshot file %q: %w", fileName, err)
 	}
-	key := filecache.URIKey(objectURI)
+	// The snapshot's files are one group: a worker that unlinks an image it
+	// still has open keeps the entry through its links to the other files.
+	key := filecache.URIKey(objectURI).WithGroup(redactURL(u))
 	fetch := func(ctx context.Context, dst string) error {
 		return s.fetchSnapshotFileTo(ctx, actor, snapshotURI, fileName, dst)
 	}

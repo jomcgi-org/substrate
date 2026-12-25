@@ -22,13 +22,14 @@
 //
 //	entries/<sha256(key)>/
 //	  data       # the cached file (or directory tree)
-//	  meta.json  # canonical key + creation time; debugging only
+//	  meta.json  # canonical key + creation time, for debugging; group
 //	tmp/         # in-flight fetches; same filesystem as entries/, so
 //	             # publication is one atomic rename
 //	.rm-*        # retired entries awaiting removal
 //
-// An entry directory's mtime is its last-use clock. Nothing on a correctness
-// path reads meta.json: entries are matched to keys by hashing the keys.
+// An entry directory's mtime is its last-use clock. Entries are matched to
+// keys by hashing the keys, never through meta.json; eviction reads only the
+// group from it.
 // Everything under entries/ is a complete, published entry; SweepDebris
 // clears crash leftovers from the other two locations at startup.
 //
@@ -46,6 +47,10 @@
 //   - GetFileCopyTo serves a private copy. The consumer owns the inode and
 //     may mutate it, and a copy in progress reads a held-open handle, so a
 //     concurrent eviction cannot corrupt it.
+//   - A link to one entry protects every entry of its group (see
+//     Key.WithGroup). An entry published before groups existed has none
+//     until its next hit records it. Until then only its own links protect
+//     it, and they do not protect the rest of the group.
 //   - The store's min age (WithMinAge) vetoes eviction of entries younger
 //     than the window between publication and a consumer's use becoming
 //     visible. Size it for the slowest consumer.

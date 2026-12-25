@@ -16,6 +16,7 @@ package filecache
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,7 +32,13 @@ const evictAll = int64(1) << 40
 // consumer hard link survives (dst removed = the actor dir was wiped).
 func cacheEntry(t *testing.T, s *Store, name, content string, age time.Duration, keepLink bool) Key {
 	t.Helper()
-	key := URIKey("test://" + name)
+	return cacheGroupEntry(t, s, "", name, content, age, keepLink)
+}
+
+// cacheGroupEntry is cacheEntry for an entry in group.
+func cacheGroupEntry(t *testing.T, s *Store, group, name, content string, age time.Duration, keepLink bool) Key {
+	t.Helper()
+	key := URIKey("test://" + name).WithGroup(group)
 	fetch, _ := countingFetcher(content)
 	dst := dstPath(t, s, "evict-"+name)
 	if err := s.GetFileTo(context.Background(), key, dst, fetch); err != nil {
@@ -544,5 +551,176 @@ func TestEvictUnusedTakesOnlyUnlinkedTrees(t *testing.T) {
 	}
 	if entryExists(t, s, unlinkedKey) || !entryExists(t, s, linkedKey) {
 		t.Error("evicted the older linked tree instead of the newer unlinked one")
+	}
+}
+
+// TestEvictUnusedLinkProtectsItsGroup pins the group contract: a link to one
+// entry keeps its unlinked siblings, whatever the pressure, while entries
+// outside the group still go. Once the link is gone the group is evicted.
+func TestEvictUnusedLinkProtectsItsGroup(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dryRun=%v", dryRun), func(t *testing.T) {
+			s := newTestStore(t, WithMinAge(time.Minute))
+			// The unlinked sibling is the oldest entry; LRU alone would take it.
+			pages := cacheGroupEntry(t, s, "snap-a", "a-pages", "pages", 4*time.Hour, false)
+			descriptor := cacheGroupEntry(t, s, "snap-a", "a-descriptor", "pb", time.Hour, true)
+
+			stats, err := s.EvictUnused(context.Background(), evictAll, dryRun)
+			if err != nil {
+				t.Fatalf("EvictUnused: %v", err)
+			}
+			if want := (EvictStats{SkippedLinked: 2}); stats != want {
+				t.Errorf("stats = %+v, want %+v", stats, want)
+			}
+
+			other := cacheGroupEntry(t, s, "snap-b", "b-pages", "pages", 3*time.Hour, false)
+			ungrouped := cacheEntry(t, s, "ungrouped", "x", 2*time.Hour, false)
+			// One byte: the least recently used eligible entry only.
+			stats, err = s.EvictUnused(context.Background(), 1, dryRun)
+			if err != nil {
+				t.Fatalf("EvictUnused: %v", err)
+			}
+			if stats.Retired != 1 || stats.SkippedLinked != 2 {
+				t.Errorf("stats = %+v, want Retired=1 SkippedLinked=2", stats)
+			}
+			if entryExists(t, s, other) != dryRun || !entryExists(t, s, ungrouped) {
+				t.Error("the pass did not take the least recently used entry outside the linked group")
+			}
+			if _, err = s.EvictUnused(context.Background(), evictAll, dryRun); err != nil {
+				t.Fatalf("EvictUnused: %v", err)
+			}
+			if entryExists(t, s, ungrouped) != dryRun {
+				t.Errorf("ungrouped entry exists = %v, want %v", !dryRun, dryRun)
+			}
+			if !entryExists(t, s, pages) || !entryExists(t, s, descriptor) {
+				t.Fatal("an entry of the linked group was evicted")
+			}
+
+			if err := os.Remove(dstPath(t, s, "evict-a-descriptor")); err != nil {
+				t.Fatal(err)
+			}
+			stats, err = s.EvictUnused(context.Background(), evictAll, dryRun)
+			if err != nil {
+				t.Fatalf("EvictUnused after unlinking: %v", err)
+			}
+			if !dryRun && (stats.Retired != 2 || stats.FreedBytes == 0 || stats.SkippedLinked != 0) {
+				t.Errorf("stats after unlinking = %+v, want both entries evicted", stats)
+			}
+			if entryExists(t, s, pages) != dryRun || entryExists(t, s, descriptor) != dryRun {
+				t.Error("the unlinked group was not treated as ordinary entries")
+			}
+		})
+	}
+}
+
+// TestRetireEntryVetoesWhenSiblingLinkedSinceListing pins the group contract
+// at the last gate: a link to a sibling made after the listing is a veto,
+// though the entry's own clock and links did not move.
+func TestRetireEntryVetoesWhenSiblingLinkedSinceListing(t *testing.T) {
+	s := newTestStore(t, WithMinAge(0))
+	pages := cacheGroupEntry(t, s, "snap", "pages", "pages", time.Hour, false)
+	descriptor := cacheGroupEntry(t, s, "snap", "descriptor", "pb", time.Hour, false)
+
+	candidates, err := s.listCandidates(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(candidates, func(c evictCandidate) bool { return c.dir == pages.dir })
+	if i < 0 || candidates[i].linked {
+		t.Fatalf("candidates = %+v, want an unlinked one for %s", candidates, pages.dir)
+	}
+	listed := candidates[i]
+
+	held := dstPath(t, s, "held")
+	if err := os.Link(s.dataPath(descriptor), held); err != nil {
+		t.Fatal(err)
+	}
+	if rmPath, retired, err := s.retireEntry(listed); err != nil || retired || rmPath != "" {
+		t.Errorf("retireEntry with a linked sibling = %q, %v, %v; want a veto", rmPath, retired, err)
+	}
+	if !entryExists(t, s, pages) {
+		t.Error("entry with a linked sibling vanished")
+	}
+
+	if err := os.Remove(held); err != nil {
+		t.Fatal(err)
+	}
+	if _, retired, err := s.retireEntry(listed); err != nil || !retired {
+		t.Errorf("retireEntry after the link went = retired %v, err %v; want retired", retired, err)
+	}
+}
+
+// TestHitAdoptsGroup covers entries without a usable group in meta.json:
+// they are evicted on their own links alone, and the next hit records the
+// group, so an old linked entry then protects its siblings.
+func TestHitAdoptsGroup(t *testing.T) {
+	cases := []struct {
+		name  string
+		spoil func(t *testing.T, s *Store, k Key)
+	}{
+		{"written before groups existed", func(t *testing.T, s *Store, k Key) {
+			if err := writeEntryMeta(s.entryDir(k), k.WithGroup(""), time.Unix(1000, 0)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"corrupt", func(t *testing.T, s *Store, k Key) {
+			if err := os.WriteFile(filepath.Join(s.entryDir(k), metaName), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"missing", func(t *testing.T, s *Store, k Key) {
+			if err := os.Remove(filepath.Join(s.entryDir(k), metaName)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t, WithMinAge(time.Minute))
+			descriptor := cacheGroupEntry(t, s, "snap", "descriptor", "pb", time.Hour, true)
+			tc.spoil(t, s, descriptor)
+			pages := cacheGroupEntry(t, s, "snap", "pages", "pages", time.Hour, false)
+
+			stats, err := s.EvictUnused(context.Background(), evictAll, false)
+			if err != nil {
+				t.Fatalf("EvictUnused: %v", err)
+			}
+			if stats.Retired != 1 || stats.SkippedLinked != 1 || entryExists(t, s, pages) {
+				t.Fatalf("stats = %+v, want the ungrouped descriptor kept and pages evicted", stats)
+			}
+
+			// The next restore hits the descriptor and fetches pages again.
+			fetch, calls := countingFetcher("pb")
+			if err := s.GetFileTo(context.Background(), descriptor, dstPath(t, s, "second"), fetch); err != nil {
+				t.Fatal(err)
+			}
+			if calls.Load() != 0 {
+				t.Error("the descriptor was fetched again, want a hit")
+			}
+			if m, err := readEntryMeta(s.entryDir(descriptor)); err != nil || m.Group != "snap" || m.Key != descriptor.String() {
+				t.Errorf("meta after the hit = %+v, %v; want group snap", m, err)
+			}
+			fetch, _ = countingFetcher("pages")
+			dst := dstPath(t, s, "second-pages")
+			if err := s.GetFileTo(context.Background(), pages, dst, fetch); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(dst); err != nil {
+				t.Fatal(err)
+			}
+			stale := time.Now().Add(-time.Hour)
+			for _, k := range []Key{descriptor, pages} {
+				if err := os.Chtimes(s.entryDir(k), stale, stale); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stats, err = s.EvictUnused(context.Background(), evictAll, false)
+			if err != nil {
+				t.Fatalf("EvictUnused: %v", err)
+			}
+			if want := (EvictStats{SkippedLinked: 2}); stats != want {
+				t.Errorf("stats after the hit = %+v, want %+v", stats, want)
+			}
+		})
 	}
 }

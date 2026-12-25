@@ -16,10 +16,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -460,5 +463,97 @@ func TestDownloadExternalCheckpointCachedSubdirAndSymlinks(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 1 {
 		t.Errorf("the directory outside the restore directory holds %d entries, want only the original file", len(entries))
+	}
+}
+
+// snapshotCacheGroups returns the group of every entry in the snapshot cache
+// under base, by the entry's key, as recorded on disk.
+func snapshotCacheGroups(t *testing.T, base string) map[string]string {
+	t.Helper()
+	metas, err := filepath.Glob(filepath.Join(base, "cache", "entries", "*", "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]string{}
+	for _, path := range metas {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "secret") {
+			t.Errorf("%s holds the query of a signed URL: %s", path, data)
+		}
+		var meta struct{ Key, Group string }
+		if err := json.Unmarshal(data, &meta); err != nil {
+			t.Fatal(err)
+		}
+		groups[meta.Key] = meta.Group
+	}
+	return groups
+}
+
+// TestSnapshotFilesShareACacheGroup pins that the files of one snapshot are
+// one cache group, named without the query of a signed URL, and that a
+// restore dir that keeps only a descriptor linked, as ateworker-gvisor
+// leaves it, keeps the images of its snapshot cached and no other's.
+func TestSnapshotFilesShareACacheGroup(t *testing.T) {
+	files := map[string]string{"pages.img": "memory", "fs/pages.img": "fs pages", "fs/fscheckpoint.pb": "descriptor"}
+	s, store, base := newSnapshotCacheHerder(t, files)
+	cache, err := filecache.New(filepath.Join(base, "cache"), filecache.WithMinAge(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.snapshotCache = cache
+	ctx := context.Background()
+
+	otherURI := testSnapshotURI + "-other"
+	payload := filepath.Join(base, "payload-other")
+	if err := os.WriteFile(payload, []byte("other memory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := objectstorage.SendLocalFileToGCSWithZstd(ctx, store.ObjectStorage, otherURI+"/pages.img.zstd", payload); err != nil {
+		t.Fatal(err)
+	}
+
+	dir, other := restoreDir(t, base, "actor"), restoreDir(t, base, "other")
+	names := slices.Sorted(maps.Keys(files))
+	if err := s.downloadSnapshotFilesCached(ctx, testActor, testSnapshotURI, dir, names, cacheModeLink); err != nil {
+		t.Fatal(err)
+	}
+	// A hit records its group when it differs from the entry's, so a query
+	// that reached the group would show below.
+	signed := restoreDir(t, base, "signed")
+	if err := s.downloadSnapshotFilesCached(ctx, testActor, testSnapshotURI+"?sig=secret", signed, names, cacheModeLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(signed); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.downloadSnapshotFilesCached(ctx, testActor, otherURI, other, []string{"pages.img"}, cacheModeLink); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"uri:" + otherURI + "/pages.img": otherURI}
+	for _, name := range names {
+		want["uri:"+testSnapshotURI+"/"+name] = testSnapshotURI
+	}
+	if got := snapshotCacheGroups(t, base); !maps.Equal(got, want) {
+		t.Errorf("cache groups = %v, want %v", got, want)
+	}
+
+	for _, path := range []string{filepath.Join(dir, "pages.img"), filepath.Join(dir, "fs/pages.img"), filepath.Join(other, "pages.img")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := cache.EvictUnused(ctx, 1<<40, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Retired != 1 || stats.SkippedLinked != len(files) {
+		t.Errorf("stats = %+v, want only the other snapshot's file evicted", stats)
+	}
+	delete(want, "uri:"+otherURI+"/pages.img")
+	if got := snapshotCacheGroups(t, base); !maps.Equal(got, want) {
+		t.Errorf("cache groups after eviction = %v, want %v", got, want)
 	}
 }

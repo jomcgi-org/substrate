@@ -16,13 +16,17 @@ package filecache
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"go.ate.dev/substrate/cmd/atelet/internal/atomicfile"
 )
 
 const (
@@ -119,25 +123,67 @@ func (s *Store) entryDir(k Key) string { return filepath.Join(s.entriesDir(), k.
 // dataPath is the published location of k's cached file (or tree).
 func (s *Store) dataPath(k Key) string { return filepath.Join(s.entryDir(k), dataName) }
 
-// entryMeta is the debugging sidecar written next to an entry's data. It is
-// never read on a correctness path; a missing or corrupt one affects
-// nothing.
+// entryMeta is the sidecar written next to an entry's data. Eviction reads
+// Group from it; the rest is for debugging. A missing or corrupt one leaves
+// the entry without a group, so only its own links protect it.
 type entryMeta struct {
 	// Key is the canonical key string, so an operator staring at du output
 	// can tell what an entry holds.
 	Key       string    `json:"key"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Group is the key's group (see Key.WithGroup). Entries written before
+	// groups existed have none until their next hit (see adoptGroup).
+	Group string `json:"group,omitempty"`
 }
 
-// writeEntryMeta writes the meta.json sidecar into an (unpublished) entry
-// dir.
+// writeEntryMeta writes the meta.json sidecar into an entry dir, atomically
+// because adoptGroup replaces it in published entries.
 func writeEntryMeta(entryDir string, k Key, createdAt time.Time) error {
-	data, err := json.Marshal(entryMeta{Key: k.String(), CreatedAt: createdAt})
+	data, err := json.Marshal(entryMeta{Key: k.String(), CreatedAt: createdAt, Group: k.group})
 	if err != nil {
 		return fmt.Errorf("while marshaling entry meta: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(entryDir, metaName), data, 0o644); err != nil {
+	if err := atomicfile.Write(filepath.Join(entryDir, metaName), data, 0o644); err != nil {
 		return fmt.Errorf("while writing entry meta: %w", err)
 	}
 	return nil
+}
+
+// readEntryMeta reads the meta.json sidecar of an entry dir.
+func readEntryMeta(entryDir string) (entryMeta, error) {
+	data, err := os.ReadFile(filepath.Join(entryDir, metaName))
+	if err != nil {
+		return entryMeta{}, fmt.Errorf("while reading entry meta: %w", err)
+	}
+	var m entryMeta
+	if err := json.Unmarshal(data, &m); err != nil {
+		return entryMeta{}, fmt.Errorf("while parsing entry meta: %w", err)
+	}
+	return m, nil
+}
+
+// adoptGroup records key's group in the meta.json of an entry that lacks it:
+// one published before groups existed, or whose sidecar is unreadable.
+// Without this, an old entry that every restore hits would never join its
+// group, and its link would not protect the entries fetched since.
+//
+// The shared hitMu keeps eviction from retiring the entry between the read
+// and the write. Concurrent hits may both write; they write the same group,
+// and listCandidates, which reads without the lock, sees a whole file.
+func (s *Store) adoptGroup(key Key) error {
+	if key.group == "" {
+		return nil
+	}
+	s.hitMu.RLock()
+	defer s.hitMu.RUnlock()
+
+	meta, err := readEntryMeta(s.entryDir(key))
+	if err == nil && meta.Group == key.group {
+		return nil
+	}
+	err = writeEntryMeta(s.entryDir(key), key, meta.CreatedAt)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // retired since the hit
+	}
+	return err
 }

@@ -36,6 +36,9 @@ type Key struct {
 	// fixed-length, filesystem-safe name for arbitrarily long keys, and lets
 	// a GC root set be matched against entry dirs by hashing its keys.
 	dir string
+	// group names the set of entries this one is evicted with, "" for none
+	// (see WithGroup). It is not part of the identity: dir ignores it.
+	group string
 }
 
 // keyPartSeparator joins URIKey parts unambiguously: NUL cannot appear in a
@@ -63,6 +66,15 @@ func SHA256Key(hexDigest string) (Key, error) {
 // non-empty part.
 func URIKey(parts ...string) Key {
 	return newKey("uri:" + strings.Join(parts, keyPartSeparator))
+}
+
+// WithGroup returns k with its entry assigned to group. While a consumer
+// links any entry of a group, eviction takes none of them. Use it for files
+// that are only useful together, where a consumer may drop its link to one
+// and still depend on it. Every caller of a key must pass the same group.
+func (k Key) WithGroup(group string) Key {
+	k.group = group
+	return k
 }
 
 func newKey(canonical string) Key {

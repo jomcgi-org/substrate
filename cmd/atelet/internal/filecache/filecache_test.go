@@ -16,28 +16,12 @@ package filecache
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
 )
-
-// readEntryMeta loads an entry dir's meta.json sidecar. Test-only: nothing
-// on a production path reads the sidecar back.
-func readEntryMeta(entryDir string) (entryMeta, error) {
-	data, err := os.ReadFile(filepath.Join(entryDir, metaName))
-	if err != nil {
-		return entryMeta{}, fmt.Errorf("while reading entry meta: %w", err)
-	}
-	var m entryMeta
-	if err := json.Unmarshal(data, &m); err != nil {
-		return entryMeta{}, fmt.Errorf("while parsing entry meta: %w", err)
-	}
-	return m, nil
-}
 
 // allocatedBytes reports how much disk a file actually occupies, which is
 // less than its logical size when it has holes.
