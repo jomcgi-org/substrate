@@ -69,6 +69,11 @@ func validateForkTemplate(fldPath *field.Path, tmpl *ateapi.ActorTemplate) field
 			errs = append(errs, field.Forbidden(fldPath.Child("containers").Index(i).Child("security_context", "capabilities", "add"),
 				"a seed runs without capabilities"))
 		}
+		// forkd starts a seed with a user and a group only.
+		if len(ctr.GetSecurityContext().GetSupplementalGroups()) > 0 {
+			errs = append(errs, field.Forbidden(fldPath.Child("containers").Index(i).Child("security_context", "supplemental_groups"),
+				"a seed runs without supplementary groups"))
+		}
 		for j, env := range ctr.GetEnv() {
 			if name := env.GetName(); hasSecretMarker(name) {
 				errs = append(errs, field.Forbidden(fldPath.Child("containers").Index(i).Child("env").Index(j).Child("name"),

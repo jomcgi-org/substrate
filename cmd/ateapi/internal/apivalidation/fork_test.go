@@ -237,6 +237,13 @@ func TestValidateCreateActorTemplateRequest_ForkConfig(t *testing.T) {
 		}},
 		want: field.ErrorList{field.Forbidden(field.NewPath("actor_template", "containers").Index(0).Child("security_context", "capabilities", "add"), "")},
 	}, {
+		name:  "supplemental groups",
+		gates: "ForkSeed",
+		mutate: []func(*ateapi.ActorTemplate){func(tmpl *ateapi.ActorTemplate) {
+			tmpl.Containers[0].SecurityContext = &ateapi.SecurityContext{SupplementalGroups: []int32{2000}}
+		}},
+		want: field.ErrorList{field.Forbidden(field.NewPath("actor_template", "containers").Index(0).Child("security_context", "supplemental_groups"), "")},
+	}, {
 		name:  "plain env name",
 		gates: "ForkSeed",
 		mutate: []func(*ateapi.ActorTemplate){func(tmpl *ateapi.ActorTemplate) {
