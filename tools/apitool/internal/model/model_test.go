@@ -339,11 +339,16 @@ func TestBuild_Annotations(t *testing.T) {
 
 	wantFieldGates := map[string]*model.FieldPreviewGate{
 		"ActorStatus.external_volumes":                  {Name: "ExternalVolumes", AllowWhenDisabled: true},
+		"ActorStatus.fork":                              {Name: "ForkSeed", AllowWhenDisabled: true},
+		"ActorTemplate.fork_config":                     {Name: "ForkSeed"},
 		"ActorTemplate.golden_egress_policy":            {Name: "GoldenEgressPolicy"},
+		"CreateActorRequest.parent_actor":               {Name: "ForkSeed"},
+		"CreateActorRequest.parent_actor_jwt":           {Name: "ForkSeed"},
 		"HttpsRule.tls_effects":                         {Name: "EgressClientCertificates"},
 		"MintActorJwtRequest.client_certificate_sha256": {Name: "EgressClientCertificates"},
 		"SnapshotConfig.storage_location":               {Name: "PerTemplateSnapshotLocation"},
 		"Volume.external":                               {Name: "ExternalVolumes"},
+		"WorkerStatus.seeds":                            {Name: "ForkSeed", AllowWhenDisabled: true},
 	}
 	gotFieldGates := map[string]*model.FieldPreviewGate{}
 	for _, m := range api.Messages {

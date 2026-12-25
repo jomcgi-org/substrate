@@ -1,5 +1,15 @@
 [
   {
+    "rule": "create-request-shape",
+    "subject": "substrate.ateapi.v1.Control.CreateActor",
+    "message": "request field \"parent_actor\" is not allowed - want only \"actor\" substrate.ateapi.v1.Actor and optional \"options\" substrate.ateapi.v1.CreateOptions"
+  },
+  {
+    "rule": "create-request-shape",
+    "subject": "substrate.ateapi.v1.Control.CreateActor",
+    "message": "request field \"parent_actor_jwt\" is not allowed - want only \"actor\" substrate.ateapi.v1.Actor and optional \"options\" substrate.ateapi.v1.CreateOptions"
+  },
+  {
     "rule": "documented",
     "subject": "substrate.ateapi.v1.Actor",
     "message": "message has no doc comment"
